@@ -61,6 +61,29 @@ def sample_view(db):
 
 
 # --------------------------------------------------------------------------
+# the connection itself
+# --------------------------------------------------------------------------
+
+
+def test_the_statement_timeout_reaches_the_live_session(db):
+    """`harden_dsn` is string work in tests/test_dsn_hardening.py; this is the
+    one assertion that it actually arrives at the server. Without it the guard
+    could be well-formed and silently ignored."""
+    from aid.db.postgres import DEFAULT_STATEMENT_TIMEOUT
+
+    with db.conn.cursor() as cur:
+        cur.execute("SHOW statement_timeout")
+        assert cur.fetchone()[0] == DEFAULT_STATEMENT_TIMEOUT
+
+
+def test_a_long_query_is_actually_cancelled(db):
+    """A timeout nothing enforces is a comment."""
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        with db.conn.cursor() as cur:
+            cur.execute("SET statement_timeout='300ms'; SELECT pg_sleep(3)")
+
+
+# --------------------------------------------------------------------------
 # introspection
 # --------------------------------------------------------------------------
 

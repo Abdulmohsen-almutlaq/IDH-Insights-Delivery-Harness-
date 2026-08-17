@@ -11,6 +11,10 @@ Safety is layered, strongest first:
   2. **The validate_sql gate.** Rejects anything but a single SELECT.
   3. **This class.** Wraps the agent's SELECT in CREATE VIEW itself, so the
      agent never emits DDL text at all.
+  4. **The connection string** (`harden_dsn`). Layer 1 is bootstrap SQL that
+     only ever runs against the local Docker database, so the moment the DSN
+     points at a customer's warehouse the timeout is simply gone — and nothing
+     says so. These are the guards that must travel with the client.
 
 Optimizations applied on extraction:
   * server-side named cursor with itersize — the result set stays in Postgres,
@@ -37,6 +41,74 @@ from psycopg import postgres, sql
 from aid.data import load_semantics
 
 DEFAULT_DSN = "postgresql://aid_reader:aid_reader_dev_only@localhost:55432/aid"
+
+# Hosts where an unencrypted connection never leaves the machine. Everything
+# else is "somewhere on a network" and gets TLS required by default.
+# `host.docker.internal` is the Docker Desktop loopback back to this same host,
+# so it belongs here despite looking like a hostname; an empty host is a Unix
+# socket, which is local by construction.
+LOCAL_HOSTS = {"", "localhost", "127.0.0.1", "::1", "host.docker.internal"}
+
+# Matches the server-side value in docker/init/01_roles.sql, deliberately. A
+# client-side `-c statement_timeout` OVERRIDES the role's setting, so a larger
+# default here would quietly widen the local guard while claiming to add one.
+DEFAULT_STATEMENT_TIMEOUT = "30s"
+
+# A dead host should fail in seconds. libpq's default is to wait on the OS,
+# which on a dropped packet can be minutes with nothing on screen.
+DEFAULT_CONNECT_TIMEOUT = "10"
+
+
+def harden_dsn(dsn: str) -> str:
+    """Apply the guards that must live on the client, not on the server.
+
+    Three of them, each filling a hole that only opens once the database is
+    somewhere else:
+
+    * **statement_timeout** — set on the `aid_reader` ROLE by
+      docker/init/01_roles.sql, which runs only when the local Docker Postgres
+      first initialises. A customer's warehouse never executed that file, so the
+      cap does not exist there. Profiling runs `count(DISTINCT)` per column, and
+      that is precisely the query you do not want unbounded on someone else's
+      production replica.
+    * **sslmode** — libpq defaults to `prefer`, which silently falls back to
+      plaintext when the server declines TLS. Over the internet that is a
+      credential and a table of company data in the clear.
+    * **connect_timeout** — so an unreachable host is an error, not a hang.
+
+    Anything already stated in the DSN wins, always. The point is to fill
+    absences, never to overrule a deliberate choice — a customer who must use
+    `sslmode=verify-full` with a CA bundle, or who has a read replica that
+    genuinely needs a 5-minute timeout, has said so and is not second-guessed.
+
+    TLS is required only for non-local hosts. Requiring it everywhere would
+    break the bundled docker-compose Postgres, which serves no certificate, and
+    a guard that forces everyone to disable it is a guard nobody runs.
+    """
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    params = {k: v for k, v in conninfo_to_dict(dsn).items() if v is not None}
+    host = str(params.get("host") or "").strip().lower()
+
+    params.setdefault("connect_timeout",
+                      os.environ.get("AID_DB_CONNECT_TIMEOUT") or DEFAULT_CONNECT_TIMEOUT)
+
+    sslmode = os.environ.get("AID_DB_SSLMODE")
+    if not sslmode and host not in LOCAL_HOSTS:
+        sslmode = "require"
+    if sslmode:
+        params.setdefault("sslmode", sslmode)
+
+    timeout = os.environ.get("AID_DB_STATEMENT_TIMEOUT")
+    if timeout is None:
+        timeout = DEFAULT_STATEMENT_TIMEOUT
+    options = str(params.get("options") or "")
+    # An explicit statement_timeout in `options` is the caller's decision and is
+    # left alone; appending a second `-c` would silently win by being last.
+    if timeout and "statement_timeout" not in options:
+        params["options"] = f"{options} -c statement_timeout={timeout}".strip()
+
+    return make_conninfo(**params)
 
 # Rows pulled from the server per round trip. Larger = fewer round trips but
 # more memory per batch; 50k of ~10 narrow columns is a few MB.
@@ -133,7 +205,11 @@ class PostgresConnector:
     @property
     def conn(self) -> psycopg.Connection:
         if self._conn is None or self._conn.closed:
-            self._conn = psycopg.connect(self.dsn, autocommit=True)
+            # Hardened at connect time rather than in __init__ so `self.dsn`
+            # stays the string the caller passed. It is what error messages and
+            # the run manifest describe, and reporting a DSN nobody wrote sends
+            # a reader hunting for a config file that does not exist.
+            self._conn = psycopg.connect(harden_dsn(self.dsn), autocommit=True)
         return self._conn
 
     def close(self) -> None:
