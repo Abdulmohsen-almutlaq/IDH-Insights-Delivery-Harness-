@@ -291,6 +291,12 @@ def test_a_stale_suggestion_id_names_the_fix(client, monkeypatch):
     """A browser tab holding an id from a previous schema is the normal cause."""
     import time
 
+    import aid.catalog
+
+    # Its own catalog, not the repo's: on a fresh checkout there is none, and
+    # the job would then fail on "no catalog" before reaching what is tested.
+    monkeypatch.setattr(aid.catalog, "load_catalog",
+                        lambda *a, **kw: _catalog([_sales()]))
     monkeypatch.setenv("AID_ENABLE_AUTHORING", "1")
     started = client.post("/api/admin/suggestions/author",
                           json={"suggestion_id": "gone__from__this__catalog"},

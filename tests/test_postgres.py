@@ -72,6 +72,15 @@ def test_lists_the_olist_source_tables(db):
 
 
 def test_describe_table_carries_the_semantics_yaml(db):
+    # Asserts on declared Olist content, which a fresh checkout does not have:
+    # semantics are written by `aid catalog describe` and promoted by a human,
+    # so their absence is a normal starting state, not a failure.
+    from aid.data import SEMANTICS_DIR
+
+    if not (SEMANTICS_DIR / "olist_order_items.yaml").exists():
+        pytest.skip("olist_order_items semantics not promoted — "
+                    "run `aid catalog describe` and promote the draft")
+
     described = db.describe_table("olist_order_items")
     names = {c["name"] for c in described["columns"]}
     assert {"order_id", "order_item_id", "price"} <= names

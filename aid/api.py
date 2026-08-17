@@ -889,14 +889,26 @@ def list_suggestions(include_blocked: bool = True) -> dict[str, Any]:
     """
     from aid.authoring import HORIZONS, suggest
 
+    horizons = [
+        {"id": h.id, "label": h.label, "schedule": h.schedule,
+         "window_days": h.window_days, "comparison": h.comparison}
+        for h in HORIZONS
+    ]
+
     catalog = _fresh_catalog()
     if catalog is None:
         # No catalog is not an empty catalog. Saying "no suggestions" would
         # blame the data for a profiling step nobody has run yet.
+        #
+        # Same keys as the success path, deliberately. A fresh install hits this
+        # branch first, so a caller reading `authoring_enabled` or `horizons`
+        # would break on exactly the response it sees before any other.
         return {
             "catalog": None,
+            "horizons": horizons,
             "suggestions": [],
             "counts": {"available": 0, "blocked": 0},
+            "authoring_enabled": authoring_enabled(),
             "next_action": "run `aid catalog build` — the schema has not been profiled",
         }
 
@@ -917,11 +929,7 @@ def list_suggestions(include_blocked: bool = True) -> dict[str, Any]:
             "fingerprint": catalog.fingerprint(),
             "tables": len(catalog.tables),
         },
-        "horizons": [
-            {"id": h.id, "label": h.label, "schedule": h.schedule,
-             "window_days": h.window_days, "comparison": h.comparison}
-            for h in HORIZONS
-        ],
+        "horizons": horizons,
         "suggestions": out,
         "counts": {
             "available": len(available),
