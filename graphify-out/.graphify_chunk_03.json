@@ -1,0 +1,448 @@
+{
+  "nodes": [
+    {
+      "id": "web_src_assets_hero_layered_planes_illustration",
+      "label": "Hero Illustration: Two Stacked Rounded Planes",
+      "file_type": "image",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_src_assets_hero_isometric_stack_motif",
+      "label": "Isometric Stacked-Slab Motif",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_src_assets_hero_wireframe_to_solid_contrast",
+      "label": "Wireframe Upper Slab vs Solid Lower Slab",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_src_assets_hero_violet_iridescent_edge",
+      "label": "Violet Iridescent Extruded Edge Treatment",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_src_assets_hero_dashed_alignment_guides",
+      "label": "Dashed Corner Guides Linking the Two Slabs",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_src_assets_hero_layer_separation_metaphor",
+      "label": "Layer-Separation Metaphor (Raw Layer vs Derived Layer)",
+      "file_type": "rationale",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_public_favicon_lightning_bolt_mark",
+      "label": "Favicon: Vite Lightning-Bolt Mark (Vendor Asset)",
+      "file_type": "image",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\favicon.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_public_icons_sprite_sheet",
+      "label": "SVG Symbol Sprite Sheet",
+      "file_type": "image",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_public_icons_bluesky_icon",
+      "label": "Bluesky Butterfly Icon Symbol",
+      "file_type": "image",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_public_icons_discord_icon",
+      "label": "Discord Wordless Mark Icon Symbol",
+      "file_type": "image",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_public_icons_github_icon",
+      "label": "GitHub Octocat Mark Icon Symbol",
+      "file_type": "image",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_public_icons_x_icon",
+      "label": "X (Twitter) Mark Icon Symbol",
+      "file_type": "image",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_public_icons_documentation_icon",
+      "label": "Documentation Icon Symbol (Document With Code Brackets)",
+      "file_type": "image",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_public_icons_social_icon",
+      "label": "Social Icon Symbol (Person With Star)",
+      "file_type": "image",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_public_icons_brand_mark_style",
+      "label": "Solid Black Brand-Mark Icon Style (#08060d fill)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_public_icons_violet_outline_ui_style",
+      "label": "Violet Stroked-Outline UI Icon Style (#aa3bff, 1.35 stroke)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_public_icons_symbol_use_reference_pattern",
+      "label": "Single-File Symbol/Use Icon Reference Pattern",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_src_assets_react_react_logo",
+      "label": "React Logo (Vendor Asset)",
+      "file_type": "image",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\react.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "web_src_assets_vite_vite_logo",
+      "label": "Vite Logo (Vendor Asset)",
+      "file_type": "image",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\vite.svg",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    }
+  ],
+  "edges": [
+    {
+      "source": "web_src_assets_hero_layered_planes_illustration",
+      "target": "web_src_assets_hero_isometric_stack_motif",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_src_assets_hero_layered_planes_illustration",
+      "target": "web_src_assets_hero_wireframe_to_solid_contrast",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_src_assets_hero_layered_planes_illustration",
+      "target": "web_src_assets_hero_violet_iridescent_edge",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_src_assets_hero_layered_planes_illustration",
+      "target": "web_src_assets_hero_dashed_alignment_guides",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_src_assets_hero_dashed_alignment_guides",
+      "target": "web_src_assets_hero_isometric_stack_motif",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_src_assets_hero_layer_separation_metaphor",
+      "target": "web_src_assets_hero_layered_planes_illustration",
+      "relation": "rationale_for",
+      "confidence": "AMBIGUOUS",
+      "confidence_score": 0.25,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\src\\assets\\hero.png",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_sprite_sheet",
+      "target": "web_public_icons_bluesky_icon",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_sprite_sheet",
+      "target": "web_public_icons_discord_icon",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_sprite_sheet",
+      "target": "web_public_icons_github_icon",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_sprite_sheet",
+      "target": "web_public_icons_x_icon",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_sprite_sheet",
+      "target": "web_public_icons_documentation_icon",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_sprite_sheet",
+      "target": "web_public_icons_social_icon",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_sprite_sheet",
+      "target": "web_public_icons_symbol_use_reference_pattern",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_bluesky_icon",
+      "target": "web_public_icons_brand_mark_style",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_discord_icon",
+      "target": "web_public_icons_brand_mark_style",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_github_icon",
+      "target": "web_public_icons_brand_mark_style",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_x_icon",
+      "target": "web_public_icons_brand_mark_style",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_documentation_icon",
+      "target": "web_public_icons_violet_outline_ui_style",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_social_icon",
+      "target": "web_public_icons_violet_outline_ui_style",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_social_icon",
+      "target": "web_public_icons_bluesky_icon",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_social_icon",
+      "target": "web_public_icons_discord_icon",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_social_icon",
+      "target": "web_public_icons_x_icon",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "web_public_icons_documentation_icon",
+      "target": "web_public_icons_github_icon",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.65,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\web\\public\\icons.svg",
+      "source_location": null,
+      "weight": 1.0
+    }
+  ],
+  "hyperedges": [],
+  "input_tokens": 0,
+  "output_tokens": 0
+}

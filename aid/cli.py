@@ -1,0 +1,902 @@
+"""AI Data Investigation Platform CLI.
+
+    aid check          is everything wired up?
+    aid watches        what questions are being monitored
+    aid run <watch>    run one
+    aid show           the latest brief
+
+Nothing here names a dataset. Examples in help text come from the watches that
+actually exist, so this tool reads correctly on any project.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional
+
+import typer
+import yaml
+from psycopg import sql
+from rich.console import Console
+from rich.markup import escape
+from rich.panel import Panel
+from rich.syntax import Syntax
+from rich.table import Table
+
+REPO = Path(__file__).resolve().parent.parent
+WATCH_DIR = REPO / "watches"
+RUNS_DIR = REPO / "runs"
+SEMANTICS_DIR = REPO / "aid" / "data" / "semantics"
+
+app = typer.Typer(add_completion=False, no_args_is_help=True,
+                  help="Autonomous data-analyst harness. The model never computes the numbers.")
+db_app = typer.Typer(no_args_is_help=True, help="Database: seed, inspect, shell.")
+app.add_typer(db_app, name="db")
+
+catalog_app = typer.Typer(no_args_is_help=True,
+                          help="Schema profiling: what can be PROVEN about the data.")
+app.add_typer(catalog_app, name="catalog")
+
+watch_app = typer.Typer(no_args_is_help=True,
+                        help="Authoring: lint, draft and promote watches.")
+app.add_typer(watch_app, name="watch")
+
+semantics_app = typer.Typer(no_args_is_help=True,
+                            help="Table semantics: review and promote drafts.")
+app.add_typer(semantics_app, name="semantics")
+
+console = Console()
+err = Console(stderr=True, style="bold red")
+
+OK, BAD, WARN = "[green]OK[/]", "[red]FAIL[/]", "[yellow]WARN[/]"
+
+
+# --------------------------------------------------------------------------
+# helpers
+# --------------------------------------------------------------------------
+
+
+def _watch_ids() -> list[str]:
+    """Runnable watches. Underscore-prefixed files are blueprints, not watches."""
+    return sorted(p.stem for p in WATCH_DIR.glob("*.yaml") if not p.name.startswith("_"))
+
+
+def _example_watch() -> str:
+    """A real watch id for help text, so examples are never stale or foreign."""
+    ids = _watch_ids()
+    return ids[0] if ids else "<watch>"
+
+
+def _latest_run() -> Optional[Path]:
+    runs = sorted((p for p in RUNS_DIR.glob("*") if p.is_dir() and not p.name.startswith("_")),
+                  key=lambda p: p.name)
+    return runs[-1] if runs else None
+
+
+def _resolve_run(run_id: Optional[str]) -> Path:
+    if run_id:
+        path = RUNS_DIR / run_id
+        if not path.is_dir():
+            err.print(f"no run '{run_id}'. Try: aid runs")
+            raise typer.Exit(1)
+        return path
+    path = _latest_run()
+    if path is None:
+        err.print(f"no runs yet. Try: aid run {_example_watch()}")
+        raise typer.Exit(1)
+    return path
+
+
+def _compose(*args: str) -> int:
+    return subprocess.run(["docker", "compose", *args], cwd=REPO).returncode
+
+
+# --------------------------------------------------------------------------
+# check
+# --------------------------------------------------------------------------
+
+
+@app.command()
+def check(
+    llm: bool = typer.Option(True, help="Also call the model (costs ~$0.0001)."),
+) -> None:
+    """Verify every dependency before spending a run on a broken one."""
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("component"); table.add_column("status", width=6)
+    table.add_column("detail", overflow="fold")
+    failures = 0
+
+    # docker
+    from aid.sandbox import DEFAULT_IMAGE, docker_available, image_exists
+
+    if docker_available():
+        table.add_row("docker", OK, "daemon reachable")
+        if image_exists(DEFAULT_IMAGE):
+            table.add_row("sandbox image", OK, DEFAULT_IMAGE)
+        else:
+            table.add_row("sandbox image", BAD, f"missing — run: aid build"); failures += 1
+    else:
+        table.add_row("docker", BAD, "daemon not running — start Docker Desktop"); failures += 1
+        table.add_row("sandbox image", WARN, "skipped")
+
+    # watches — checked before the data, because the watches DEFINE which
+    # tables matter. Nothing here may name a dataset: this tool ships to any
+    # project, and hardcoding one means every other project is told its data
+    # is missing forever.
+    ids = _watch_ids()
+    table.add_row("watches", OK if ids else BAD, ", ".join(ids) or "none in watches/")
+    failures += 0 if ids else 1
+
+    declared: set[str] = set()
+    for name in ids:
+        spec = yaml.safe_load((WATCH_DIR / f"{name}.yaml").read_text(encoding="utf-8")) or {}
+        declared.update(spec.get("datasets") or [])
+
+    # postgres + the tables the watches actually declare
+    try:
+        from aid.db import PostgresConnector
+
+        with PostgresConnector() as conn:
+            present = set(conn.list_tables())
+            table.add_row("postgres", OK, f"{len(present)} tables as aid_reader")
+
+            missing = sorted(declared - present)
+            if missing:
+                table.add_row("watch tables", BAD,
+                              f"declared but absent: {', '.join(missing)}"); failures += 1
+            elif not declared:
+                table.add_row("watch tables", WARN, "no watch declares any dataset")
+            else:
+                empty = []
+                for name in sorted(declared):
+                    with conn.conn.cursor() as cur:
+                        cur.execute(
+                            sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(name)))
+                        if cur.fetchone()[0] == 0:
+                            empty.append(name)
+                if empty:
+                    table.add_row("watch tables", BAD,
+                                  f"empty: {', '.join(empty)}"); failures += 1
+                else:
+                    table.add_row("watch tables", OK,
+                                  f"{len(declared)} table(s) present and populated")
+    except Exception as exc:
+        table.add_row("postgres", BAD, f"{type(exc).__name__}: {str(exc)[:70]}"); failures += 1
+        table.add_row("watch tables", WARN, "skipped")
+
+    # semantics — a declared table with no grain must never be queried
+    undeclared = sorted(t for t in declared if not (SEMANTICS_DIR / f"{t}.yaml").exists())
+    if declared:
+        if undeclared:
+            table.add_row("semantics", BAD,
+                          f"no grain declared for: {', '.join(undeclared)}"); failures += 1
+        else:
+            table.add_row("semantics", OK, f"{len(declared)} table(s) declared")
+
+    # llm config
+    from aid import llm as llm_mod
+    from aid.llm import LlmConfig
+
+    try:
+        cfg = LlmConfig.from_env()
+        env_path = llm_mod.DOTENV_PATH
+        table.add_row(".env", OK if env_path else BAD,
+                      str(env_path) if env_path else
+                      "not found — expected at the repo root, or set AID_ENV_FILE")
+        failures += 0 if env_path else 1
+
+        keyed = bool(cfg.api_key) or cfg.provider == "local"
+        table.add_row("llm config", OK if keyed else BAD,
+                      f"{cfg.provider}/{cfg.model} "
+                      f"({'key set, ' + str(len(cfg.api_key)) + ' chars' if cfg.api_key else 'NO KEY'}"
+                      f", max_tokens={cfg.max_tokens:,}, {cfg.structured_mode})")
+        failures += 0 if keyed else 1
+    except Exception as exc:
+        table.add_row("llm config", BAD, str(exc)[:70]); failures += 1
+        keyed = False
+
+    console.print(table)
+
+    if llm and keyed and failures == 0:
+        console.print("\n[dim]calling the model...[/]")
+        rc = subprocess.run([sys.executable, str(REPO / "scripts" / "check_llm.py")], cwd=REPO)
+        if rc.returncode != 0:
+            raise typer.Exit(rc.returncode)
+    elif llm and not keyed:
+        console.print("\n[yellow]Skipping the model call — no API key.[/]")
+
+    if failures:
+        err.print(f"\n{failures} check(s) failed.")
+        raise typer.Exit(1)
+    console.print(f"\n[green]Ready.[/] Run: [bold]aid run {_example_watch()}[/]")
+
+
+# --------------------------------------------------------------------------
+# run
+# --------------------------------------------------------------------------
+
+
+@app.command()
+def run(
+    watch: str = typer.Argument(..., help="Watch id — see `aid watches`."),
+    scripted: bool = typer.Option(False, "--scripted",
+                                  help="Replay canned responses — no provider, no cost."),
+    run_id: Optional[str] = typer.Option(None, help="Override the generated run id."),
+) -> None:
+    """Run one watch end to end."""
+    if watch not in _watch_ids():
+        err.print(f"no watch '{watch}'. Available: {', '.join(_watch_ids())}")
+        raise typer.Exit(1)
+
+    from aid.runner import run_watch
+
+    llm = None
+    if scripted:
+        from aid.scripted_run import SCRIPTED_FOR_WATCH, scripted_llm_for
+
+        llm = scripted_llm_for(watch)
+        if llm is None:
+            err.print(
+                f"--scripted has no canned responses for '{watch}'.\n"
+                f"Canned fixtures exist only for: {', '.join(sorted(SCRIPTED_FOR_WATCH))}.\n"
+                f"They replay one specific dataset's SQL, so running them against another "
+                f"watch would prove nothing. Drop --scripted to use the real model.")
+            raise typer.Exit(2)
+        console.print("[yellow]scripted mode — canned responses, no model is called[/]\n")
+
+    final = run_watch(watch, llm=llm, run_id=run_id)
+
+    console.print(Panel(final.get("brief") or "(no brief produced)",
+                        title="brief", border_style="cyan"))
+
+    failed = [i for i in (final.get("invariants") or []) if not i.passed]
+    if final.get("aborted_reason"):
+        err.print(f"run aborted: {final['aborted_reason']}")
+        raise typer.Exit(1)
+    if failed:
+        err.print(f"{len(failed)} invariant failure(s):")
+        for i in failed:
+            err.print(f"  {i.name}: {i.detail}")
+        raise typer.Exit(1)
+
+
+# --------------------------------------------------------------------------
+# watches / runs / show / log
+# --------------------------------------------------------------------------
+
+
+@app.command()
+def watches() -> None:
+    """List declared watches."""
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("id"); table.add_column("schedule"); table.add_column("floor")
+    table.add_column("question", overflow="fold")
+    for name in _watch_ids():
+        w = yaml.safe_load((WATCH_DIR / f"{name}.yaml").read_text(encoding="utf-8"))
+        table.add_row(name, w.get("schedule", ""),
+                      f"{w['materiality']['min_relative_change']:.0%}",
+                      " ".join(w["question"].split()))
+    console.print(table)
+    if (WATCH_DIR / "_template.yaml").exists():
+        console.print(
+            "\n[dim]New watch: copy watches/_template.yaml to watches/<id>.yaml[/]")
+
+
+@app.command()
+def runs(limit: int = typer.Option(10, "-n", help="How many to show.")) -> None:
+    """List past runs, newest last."""
+    if not RUNS_DIR.exists():
+        console.print("no runs yet."); return
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("run id"); table.add_column("scripts", justify="right")
+    table.add_column("cost", justify="right"); table.add_column("outcome", overflow="fold")
+
+    from aid.notebook import NOTEBOOK_FILENAME
+
+    dirs = sorted((p for p in RUNS_DIR.glob("*") if p.is_dir() and not p.name.startswith("_")),
+                  key=lambda p: p.name)[-limit:]
+    for d in dirs:
+        # notebook.py replays the run; it is not one of its scripts.
+        scripts = len([p for p in (d / "scripts").glob("*.py")
+                       if p.name != NOTEBOOK_FILENAME]) if (d / "scripts").exists() else 0
+        brief = (d / "brief.md")
+        if not brief.exists():
+            outcome = "[red]incomplete[/]"
+        elif "aborted" in brief.read_text(encoding="utf-8")[:200].lower():
+            outcome = "[red]aborted[/]"
+        elif "Nothing notable" in brief.read_text(encoding="utf-8"):
+            outcome = "[dim]nothing notable[/]"
+        else:
+            outcome = "[green]finding delivered[/]"
+        cost = "-"
+        summary = d / "context_summary.txt"
+        if summary.exists():
+            for line in summary.read_text(encoding="utf-8").splitlines():
+                if "cost this run" in line:
+                    cost = line.split("$")[-1].strip()
+        table.add_row(d.name, str(scripts), cost, outcome)
+    console.print(table)
+
+
+@app.command()
+def show(run_id: Optional[str] = typer.Argument(None, help="Defaults to the latest run.")) -> None:
+    """Print a run's brief."""
+    d = _resolve_run(run_id)
+    brief = d / "brief.md"
+    if not brief.exists():
+        err.print(f"{d.name} has no brief."); raise typer.Exit(1)
+    console.print(Panel(brief.read_text(encoding="utf-8"), title=d.name, border_style="cyan"))
+
+
+@app.command()
+def log(run_id: Optional[str] = typer.Argument(None, help="Defaults to the latest run.")) -> None:
+    """Print a run's context-window summary."""
+    d = _resolve_run(run_id)
+    summary = d / "context_summary.txt"
+    if not summary.exists():
+        err.print(f"{d.name} has no context log."); raise typer.Exit(1)
+    console.print(summary.read_text(encoding="utf-8"))
+
+
+@app.command()
+def script(
+    run_id: Optional[str] = typer.Argument(None, help="Defaults to the latest run."),
+    n: int = typer.Option(2, "-n", help="Which script (1, 2, ...)."),
+    output: bool = typer.Option(False, "--output", help="Show stdout instead of the code."),
+) -> None:
+    """Show the analysis code the model actually wrote — the audit trail."""
+    d = _resolve_run(run_id)
+    suffix = ".stdout.txt" if output else ".py"
+    path = d / "scripts" / f"{n:03d}{suffix}"
+    if not path.exists():
+        err.print(f"no {path.name} in {d.name}"); raise typer.Exit(1)
+    lexer = "text" if output else "python"
+    console.print(Panel(Syntax(path.read_text(encoding="utf-8"), lexer, line_numbers=not output),
+                        title=f"{d.name}/{path.name}", border_style="magenta"))
+
+
+# --------------------------------------------------------------------------
+# infra
+# --------------------------------------------------------------------------
+
+
+@app.command()
+def up() -> None:
+    """Start Postgres."""
+    raise typer.Exit(_compose("up", "-d"))
+
+
+@app.command()
+def down(volumes: bool = typer.Option(False, "--volumes", help="Also delete the data volume.")) -> None:
+    """Stop Postgres."""
+    raise typer.Exit(_compose("down", *(["-v"] if volumes else [])))
+
+
+@app.command()
+def build() -> None:
+    """Build the pinned sandbox image."""
+    from aid.sandbox import DEFAULT_IMAGE
+
+    rc = subprocess.run(["docker", "build", "-t", DEFAULT_IMAGE, "docker/sandbox"], cwd=REPO)
+    raise typer.Exit(rc.returncode)
+
+
+# --------------------------------------------------------------------------
+# catalog
+# --------------------------------------------------------------------------
+
+
+@catalog_app.command("build")
+def catalog_build() -> None:
+    """Profile every table and prove every join. No model, no cost."""
+    from aid.catalog import build_catalog, save_catalog
+    from aid.db import PostgresConnector
+
+    with console.status("[dim]profiling…[/]") as status:
+        with PostgresConnector() as conn:
+            cat = build_catalog(
+                conn, on_progress=lambda t: status.update(f"[dim]profiling {t}…[/]"))
+    path = save_catalog(cat)
+
+    console.print(f"[green]{len(cat.tables)} tables profiled[/] -> {path}")
+
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("table"); table.add_column("rows", justify="right")
+    table.add_column("proven key"); table.add_column("semantics")
+    for t in cat.tables:
+        grain = cat.grains.get(t.name)
+        table.add_row(
+            t.name, f"{t.row_count:,}",
+            "+".join(grain.keys) if grain else "[yellow]none single-column[/]",
+            "[green]yes[/]" if t.has_semantics else "[red]MISSING[/]")
+    console.print(table)
+
+    fanouts = cat.fanout_pairs()
+    if fanouts:
+        console.print("\n[bold red]Proven fan-out pairs[/] — joining these on the shared "
+                      "key alone multiplies every measure on both sides:")
+        for j in fanouts:
+            console.print(f"  [red]{j.left} <-> {j.right}[/] on [bold]{j.key}[/]")
+
+    undocumented = cat.undocumented()
+    if undocumented:
+        console.print(f"\n[yellow]{len(undocumented)} table(s) have no semantics and cannot "
+                      f"be queried:[/] {', '.join(undocumented)}")
+        console.print("[dim]  a table without a declared grain must not reach the planner[/]")
+    if cat.orphan_semantics:
+        console.print(f"[yellow]stale semantics files (no such table):[/] "
+                      f"{', '.join(cat.orphan_semantics)}")
+
+
+@catalog_app.command("show")
+def catalog_show(table_name: str = typer.Argument(..., help="Table to inspect.")) -> None:
+    """Everything proven about one table."""
+    from aid.catalog import load_catalog
+
+    cat = load_catalog()
+    if cat is None:
+        err.print("no catalog. Run: aid catalog build"); raise typer.Exit(1)
+    profile = cat.table(table_name)
+    if profile is None:
+        err.print(f"no table '{table_name}' in the catalog"); raise typer.Exit(1)
+
+    grain = cat.grains.get(table_name)
+    console.print(f"[bold]{profile.name}[/]  {profile.row_count:,} rows"
+                  f"{'  [yellow](SAMPLED)[/]' if profile.sampled else ''}")
+    console.print(f"proven key : {'+'.join(grain.keys) if grain else '[yellow]none[/]'}")
+    console.print(f"semantics  : {'yes' if profile.has_semantics else '[red]MISSING[/]'}\n")
+
+    t = Table(show_header=True, header_style="bold")
+    for col in ("column", "type", "null %", "distinct", "range / values", "note"):
+        t.add_column(col, overflow="fold")
+    for c in profile.columns:
+        rng = f"{c.min} … {c.max}" if c.min is not None else (
+            ", ".join(list(c.top_k)[:4]) if c.top_k else "")
+        note = []
+        if c.is_unique:
+            note.append("[green]unique[/]")
+        reason = c.never_sum_reason()
+        if reason:
+            note.append(f"[red]never sum[/] — {reason}")
+        suspicion = c.measure_suspicion()
+        if suspicion:
+            note.append(f"[yellow]suspect[/] — {suspicion}")
+        t.add_row(c.name, c.type, f"{c.null_rate * 100:.1f}", f"{c.n_distinct:,}",
+                  rng, " ".join(note))
+    console.print(t)
+
+    related = [j for j in cat.joins if table_name in (j.left, j.right)]
+    if related:
+        console.print("\n[bold]Joins[/]")
+        for j in related:
+            other = j.right if j.left == table_name else j.left
+            tone = "red" if j.fans_out else "dim"
+            console.print(f"  [{tone}]{j.kind:<13}[/] {other} on {j.key}")
+
+
+@catalog_app.command("grep")
+def catalog_grep(
+    pattern: str = typer.Argument(..., help="Regex over table and column names/values."),
+) -> None:
+    """Regex over the catalog — a HUMAN debugging tool.
+
+    Deliberately not the retrieval mechanism: keyword matching finds letters,
+    not meaning, and fails on schemas like FCT_SLS_TXN.AMT_NET. Table selection
+    for watch authoring is a model call over descriptions instead.
+    """
+    import re
+
+    from aid.catalog import load_catalog
+
+    cat = load_catalog()
+    if cat is None:
+        err.print("no catalog. Run: aid catalog build"); raise typer.Exit(1)
+
+    rx = re.compile(pattern, re.IGNORECASE)
+    hits = 0
+    for t in cat.tables:
+        matched = [c for c in t.columns
+                   if rx.search(c.name) or (c.top_k and any(rx.search(v) for v in c.top_k))]
+        if rx.search(t.name) or matched:
+            hits += 1
+            console.print(f"[bold]{t.name}[/] [dim]{t.row_count:,} rows[/]")
+            for c in matched:
+                console.print(f"    {c.name:<32} [dim]{c.type}[/]")
+    console.print(f"\n[dim]{hits} table(s) matched[/]")
+
+
+@catalog_app.command("describe")
+def catalog_describe(
+    tables: list[str] = typer.Argument(None, help="Tables to describe. Default: every "
+                                                  "table with no promoted semantics."),
+    force: bool = typer.Option(False, "--force", help="Re-describe tables that already "
+                                                     "have promoted semantics."),
+    workers: int = typer.Option(4, "--workers", "-j", min=1, max=16,
+                                help="Tables described concurrently. Each uses its own "
+                                     "database connection."),
+) -> None:
+    """Propose semantics for undocumented tables, then prove what is provable.
+
+    One model call per table. Grain candidates are tested in SQL against every
+    row; a table whose proposals all fail is written with grain UNKNOWN and
+    stays unqueryable, which is the correct outcome rather than a failure.
+
+    Output is a `_draft_<table>.yaml` that `load_semantics` cannot find. It
+    becomes live only via `aid semantics promote`.
+    """
+    from aid.catalog import load_catalog
+    from aid.describe import describe_many, write_semantics_draft
+    from aid.llm import make_llm
+
+    cat = load_catalog()
+    if cat is None:
+        err.print("no catalog. Run: aid catalog build")
+        raise typer.Exit(1)
+
+    targets = list(tables or [])
+    if not targets:
+        targets = cat.undocumented() if not force else [t.name for t in cat.tables]
+    if not targets:
+        console.print("[green]every table already has promoted semantics[/]")
+        return
+
+    unknown = [t for t in targets if cat.table(t) is None]
+    if unknown:
+        err.print(f"not in the catalog: {unknown}")
+        raise typer.Exit(1)
+
+    llm = make_llm()
+    lanes = min(workers, len(targets))
+    console.print(f"[dim]describing {len(targets)} table(s), {lanes} at a time — "
+                  f"one model call each[/]\n")
+
+    failures = 0
+    with console.status("[dim]waiting on the model...[/]"):
+        results = list(describe_many(targets, cat, llm, workers=workers))
+
+    for table, result, error in sorted(results, key=lambda r: r[0]):
+        if error is not None:
+            failures += 1
+            console.print(f"{BAD}  [bold]{table}[/]  {type(error).__name__}: {error}")
+            continue
+
+        path = write_semantics_draft(result)
+        if result.grain_known:
+            console.print(f"{OK}  [bold]{table}[/]  grain {result.grain.keys}")
+            console.print(f"     [dim]{result.grain.explain()}[/]")
+        else:
+            why = (f"{len(result.rejected_grains)} candidate(s) tested and rejected"
+                   if result.rejected_grains else "the model proposed no key set it believed")
+            console.print(f"{WARN}  [bold]{table}[/]  grain UNKNOWN — {why}")
+            for rejected in result.rejected_grains:
+                console.print(f"     [dim]{rejected.keys} -> {rejected.explain()}[/]")
+            console.print("     [dim]stays unqueryable until a human declares the grain — "
+                          "correct, not a failure, when the table genuinely has none[/]")
+
+        never_sum = [c.name for c in result.columns if c.never_sum]
+        if never_sum:
+            console.print(f"     [dim]proven never-sum: {never_sum}[/]")
+        console.print(f"     [dim]-> {path.relative_to(REPO)}[/]")
+
+    console.print("\n[dim]review, then:[/] aid semantics promote <table>")
+    if failures:
+        raise typer.Exit(1)
+
+
+@semantics_app.command("drafts")
+def semantics_drafts() -> None:
+    """Semantics drafts awaiting review. These are inert until promoted."""
+    from aid.authoring import draft_name, list_drafts
+
+    drafts = list_drafts(SEMANTICS_DIR)
+    if not drafts:
+        console.print("[dim]no drafts. Create some: aid catalog describe[/]")
+        return
+    for path in drafts:
+        text = path.read_text(encoding="utf-8")
+        todos = [line for line in text.splitlines() if "TODO(review)" in line]
+        marker = WARN if todos else OK
+        console.print(f"{marker}  [bold]{draft_name(path)}[/]"
+                      + (f"  [yellow]{len(todos)} unresolved[/]" if todos else ""))
+
+
+@semantics_app.command("promote")
+def semantics_promote(
+    table: str = typer.Argument(..., help="Table whose draft should go live."),
+) -> None:
+    """Re-prove the declared grain against live data, then rename into place.
+
+    The draft is judged as edited, not as generated. That is the point of a
+    review step — a reviewer who corrects a grain must have that correction
+    tested, and promoting on the pre-edit verdict would skip exactly the check
+    their edit made necessary.
+    """
+    from aid.authoring import PromotionRefused
+    from aid.catalog import load_catalog
+    from aid.db import PostgresConnector
+    from aid.describe import semantics_promotion
+
+    cat = load_catalog()
+    if cat is None:
+        err.print("no catalog. Run: aid catalog build")
+        raise typer.Exit(1)
+
+    with PostgresConnector() as db:
+        promotion = semantics_promotion(table, db.conn, cat)
+        if not promotion.draft.is_file():
+            err.print(f"no draft at {promotion.draft.relative_to(REPO)}. "
+                      f"Run: aid catalog describe {table}")
+            raise typer.Exit(1)
+        try:
+            path = promotion.apply()
+        except PromotionRefused as refusal:
+            _print_report(refusal.report)
+            console.print(f"\n[red]not promoted[/] — fix {promotion.draft.name} and try again")
+            raise typer.Exit(1)
+
+    console.print(f"{OK}  promoted -> [bold]{path.relative_to(REPO)}[/]")
+    console.print(f"[dim]{table} is now queryable by the planner[/]")
+
+
+# --------------------------------------------------------------------------
+# watch authoring
+# --------------------------------------------------------------------------
+
+
+def _print_report(report, *, verbose: bool = True) -> None:
+    """One lint report. Errors first — a reviewer reads top-down and the
+    blocking items are the ones that change what they do next."""
+    from aid.authoring import LintReport   # noqa: F401  (typing only, at runtime)
+
+    status = OK if report.ok else BAD
+    counts = []
+    if report.errors:
+        counts.append(f"[red]{len(report.errors)} error(s)[/]")
+    if report.warnings:
+        counts.append(f"[yellow]{len(report.warnings)} warning(s)[/]")
+    suffix = f"  {', '.join(counts)}" if counts else ""
+    console.print(f"{status}  [bold]{report.watch_id}[/]{suffix}")
+
+    if not verbose:
+        return
+    # Diagnostic text carries regexes and column lists — `[a-z0-9_]` is valid
+    # Rich markup and gets swallowed, printing `^*$` for the pattern the reader
+    # most needs to see.
+    for diagnostic in report.errors:
+        console.print(f"    [red]x[/] [dim]{diagnostic.rule}[/]  "
+                      f"{escape(diagnostic.message)}")
+    for diagnostic in report.warnings:
+        console.print(f"    [yellow]![/] [dim]{diagnostic.rule}[/]  "
+                      f"{escape(diagnostic.message)}")
+
+
+@watch_app.command("lint")
+def watch_lint(
+    watch_id: Optional[str] = typer.Argument(None, help="Defaults to every promoted watch."),
+    rules: bool = typer.Option(False, "--rules", help="List the rules instead of running them."),
+) -> None:
+    """Audit watches against the catalog and the promoted semantics.
+
+    The same rule chain that gates a generated draft, applied to whatever is on
+    disk. That ordering is deliberate: a gate first proven against hand-written
+    watches is a gate worth trusting when it starts approving generated ones.
+    """
+    from aid.authoring import lint_all, registered_rules
+
+    if rules:
+        table = Table(box=None, pad_edge=False)
+        table.add_column("rule", style="bold")
+        table.add_column("checks")
+        for entry in registered_rules():
+            table.add_row(entry.name, entry.summary)
+        console.print(table)
+        return
+
+    reports = lint_all(watch_id)
+    if not reports:
+        console.print(f"[yellow]no watches in {WATCH_DIR}[/]")
+        return
+
+    for report in reports:
+        _print_report(report)
+
+    failed = [r for r in reports if not r.ok]
+    warned = sum(len(r.warnings) for r in reports)
+    console.print()
+    if failed:
+        console.print(f"[red]{len(failed)} of {len(reports)} watch(es) have blocking errors[/]")
+        raise typer.Exit(1)
+    note = f", {warned} warning(s)" if warned else ""
+    console.print(f"[green]{len(reports)} watch(es) clean{note}[/]")
+
+
+@watch_app.command("new")
+def watch_new(
+    question: str = typer.Argument(..., help="What you want monitored, in plain English."),
+    watch_id: Optional[str] = typer.Option(None, "--id", help="Override the generated id."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip the table-selection review."),
+) -> None:
+    """Draft a watch from a plain-English question.
+
+    Two model calls: one to choose tables, one to draft. The first is shown to
+    you before the second is spent, because bad retrieval is the likeliest
+    failure and four table names is the cheapest thing a human can check.
+
+    The draft is written `_draft_<id>.yaml`, which the runner cannot load. It
+    goes live only via `aid watch promote`.
+    """
+    from aid.authoring import (
+        AuthoringContext,
+        author_watch,
+        render_watch_yaml,
+        validate_rendered,
+        watch_ids,
+        write_watch_draft,
+    )
+    from aid.llm import make_llm
+
+    ctx = AuthoringContext.load(existing_watch_ids=watch_ids())
+    if ctx.catalog is None:
+        err.print("no catalog. Run: aid catalog build")
+        raise typer.Exit(1)
+
+    documented = [t.name for t in ctx.catalog.tables if ctx.semantics_for(t.name)]
+    if not documented:
+        err.print("no tables have promoted semantics. Run: aid catalog describe")
+        raise typer.Exit(1)
+
+    def review(selection) -> bool:
+        console.print("\n[bold]tables selected[/]")
+        for choice in selection.tables:
+            console.print(f"  {choice.table:<38} [dim]{choice.why}[/]")
+        if yes:
+            return True
+        return typer.confirm("\ndraft a watch from these?", default=True)
+
+    console.print(f"[dim]searching {len(documented)} documented table(s)...[/]")
+    with console.status("[dim]thinking...[/]"):
+        outcome = author_watch(question, ctx, make_llm(), watch_id=watch_id,
+                               on_selection=review)
+
+    if outcome.refused:
+        console.print(Panel(outcome.refusal_reason, title="cannot be answered",
+                            border_style="yellow"))
+        console.print("[dim]No watch written. A watch monitoring something adjacent to what "
+                      "you asked would be worse than none.[/]")
+        raise typer.Exit(1)
+
+    if outcome.draft is None:
+        console.print("[yellow]cancelled — no drafting call was made[/]")
+        raise typer.Exit(1)
+
+    if not outcome.ok:
+        _print_report(outcome.report)
+        console.print(f"\n[red]gate rejected the draft after {outcome.attempts} attempt(s)[/]")
+        console.print("[dim]The draft was not written. Rephrase, or run "
+                      "`aid watch lint --rules` to see what it had to satisfy.[/]")
+        raise typer.Exit(1)
+
+    text = render_watch_yaml(outcome.draft, source_question=question)
+    round_trip = validate_rendered(text, ctx)
+    if not round_trip.ok:
+        _print_report(round_trip)
+        err.print("rendered YAML failed its round-trip check; nothing was written")
+        raise typer.Exit(1)
+
+    path = write_watch_draft(outcome.draft.id, text)
+    console.print(f"\n{OK}  [bold]{outcome.draft.id}[/] drafted in {outcome.attempts} attempt(s)")
+    if outcome.report and outcome.report.warnings:
+        for diagnostic in outcome.report.warnings:
+            console.print(f"    [yellow]![/] [dim]{diagnostic.rule}[/]  {diagnostic.message}")
+    console.print(f"     -> {path.relative_to(REPO)}")
+    console.print(f"\n[dim]review it, resolve every TODO(review), then:[/] "
+                  f"aid watch promote {outcome.draft.id}")
+
+
+@watch_app.command("promote")
+def watch_promote(
+    watch_id: str = typer.Argument(..., help="Draft to promote (without the _draft_ prefix)."),
+) -> None:
+    """Re-validate a draft against live metadata, then rename it into place.
+
+    Validation runs over the file's *current* text, not over what was generated.
+    The review step exists so a human can edit the draft; promoting on the
+    pre-edit verdict would wave through exactly what review is meant to catch.
+    """
+    from aid.authoring import PromotionRefused, watch_promotion
+
+    promotion = watch_promotion(watch_id)
+    if not promotion.draft.is_file():
+        err.print(f"no draft at {promotion.draft.relative_to(REPO)}")
+        raise typer.Exit(1)
+
+    try:
+        path = promotion.apply()
+    except PromotionRefused as refusal:
+        _print_report(refusal.report)
+        console.print(f"\n[red]not promoted[/] — fix {promotion.draft.name} and try again")
+        raise typer.Exit(1)
+
+    console.print(f"{OK}  promoted -> [bold]{path.relative_to(REPO)}[/]")
+    console.print(f"[dim]run it:[/] aid run {watch_id}")
+
+
+@watch_app.command("drafts")
+def watch_drafts() -> None:
+    """Drafts awaiting review. These are inert until promoted."""
+    from aid.authoring import draft_name, list_drafts, revalidate_watch_text, unresolved_todos
+
+    drafts = list_drafts(WATCH_DIR)
+    if not drafts:
+        console.print("[dim]no drafts. Create one: aid watch new \"<question>\"[/]")
+        return
+
+    for path in drafts:
+        text = path.read_text(encoding="utf-8")
+        report = revalidate_watch_text(text)
+        report.watch_id = draft_name(path)
+        _print_report(report)
+        # Outstanding review markers are what actually blocks promotion, so a
+        # listing that omits them would show a clean draft that cannot be
+        # promoted and give no hint why.
+        for todo in unresolved_todos(text):
+            console.print(f"    [yellow]?[/] [dim]review[/]  {todo.lstrip('# ')}")
+
+
+@db_app.command("seed")
+def db_seed(skip_geolocation: bool = typer.Option(True, help="Skip the 1M-row geolocation table.")) -> None:
+    """Load the demo dataset (Olist) into Postgres.
+
+    A convenience for the bundled example only. Real deployments point the
+    connector at an existing warehouse and never run this.
+    """
+    args = [sys.executable, str(REPO / "scripts" / "seed_olist.py")]
+    if skip_geolocation:
+        args.append("--skip-geolocation")
+    raise typer.Exit(subprocess.run(args, cwd=REPO).returncode)
+
+
+@db_app.command("tables")
+def db_tables() -> None:
+    """List source tables, with row estimates and whether semantics are declared."""
+    from aid.db import PostgresConnector
+
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("table"); table.add_column("rows", justify="right")
+    table.add_column("cols", justify="right"); table.add_column("grain", overflow="fold")
+
+    with PostgresConnector() as conn:
+        for name in conn.list_tables():
+            d = conn.describe_table(name)
+            sem = d["semantics"]
+            grain = ("[red]no semantics declared[/]" if "_error" in sem
+                     else f"[green]{', '.join(sem.get('grain_keys', []))}[/]")
+            rows = f"{d['approx_rows']:,}" if d["approx_rows"] else "-"
+            table.add_row(name, rows, str(len(d["columns"])), grain)
+    console.print(table)
+
+
+@db_app.command("shell")
+def db_shell(admin: bool = typer.Option(False, "--admin", help="Connect as aid_admin.")) -> None:
+    """Open psql inside the container."""
+    user = "aid_admin" if admin else "aid_reader"
+    env = [] if admin else ["-e", "PGPASSWORD=aid_reader_dev_only"]
+    raise typer.Exit(subprocess.run(
+        ["docker", "exec", "-it", *env, "aid-postgres", "psql", "-U", user, "-d", "aid"]).returncode)
+
+
+@db_app.command("scratch")
+def db_scratch(clean: bool = typer.Option(False, "--clean", help="Drop leftover views.")) -> None:
+    """Inspect (or clear) the scratch schema the agent writes views into."""
+    sql = ("SELECT table_name FROM information_schema.views WHERE table_schema='aid_scratch'")
+    if clean:
+        sql = "DROP SCHEMA aid_scratch CASCADE; CREATE SCHEMA aid_scratch AUTHORIZATION aid_reader;"
+    raise typer.Exit(subprocess.run(
+        ["docker", "exec", "aid-postgres", "psql", "-U", "aid_admin", "-d", "aid", "-c", sql]).returncode)
+
+
+if __name__ == "__main__":
+    app()

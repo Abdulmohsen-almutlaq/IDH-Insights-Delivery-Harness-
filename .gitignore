@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Run artifacts: extracts, scripts, manifests, checkpoints.
+runs/
+*.db
+*.sqlite
+
+# Never commit an extract — it is company data.
+*.parquet
+!fixtures/*.parquet
+
+.env
+.DS_Store
+
+# web
+web/node_modules/
+web/dist/
+web/.vite/
+node_modules/

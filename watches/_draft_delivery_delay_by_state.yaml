@@ -1,0 +1,51 @@
+# GENERATED DRAFT — not runnable until promoted.
+#
+# `_`-prefixed files are skipped by the runner and the CLI, so this file is
+# structurally inert until `aid watch promote` renames it. Review is a rename,
+# not a convention anyone can forget.
+#
+# Asked: monitor average delivery delay in days by customer state each month
+#
+# Join olist_orders to olist_customers on customer_id (proven one-to-one) to
+# add customer_state without changing the order grain. Keep one row per
+# delivered order with a valid delivery delay: delivery_delay_days =
+# order_delivered_customer_date - order_estimated_delivery_date. Aggregate
+# by month and customer_state. Control total count(order_id) reconciles the
+# extract to the delivered-order denominator and detects any fan-out or
+# duplicate orders.
+# Any review marker below blocks promotion until a human resolves it.
+
+id: delivery_delay_by_state
+schedule: 0 8 1 * *
+question: >-
+  monitor average delivery delay in days by customer state each month
+
+datasets: [olist_orders, olist_customers]
+dimensions: [customer_state]
+
+# The extract's output contract. The model writes the SQL; the watch owns the
+# column names, because control totals, dimensions and the time axis all refer
+# to them by name. validate_sql rejects a SELECT that does not alias to these.
+required_columns: [order_id, customer_state, order_purchase_timestamp, delivery_delay_days]
+
+materiality:
+  min_relative_change: 0.1
+  # TODO(review): confirm this floor against the data scale
+  # Below this a move is too small to act on regardless of its percentage.
+  # Leaving it at 0 means a 40% swing on a negligible base fires forever.
+  min_absolute_value: 1.0
+
+control_totals:
+  # Computed by the harness from the extract and never shown to the agent.
+  # The agent reports its own figure; a mismatch means its aggregation is wrong.
+  - metric: delivered_order_count
+    column: order_id               # column in the EXTRACT
+    agg: count
+    tolerance: 0.001
+    dataset: olist_orders
+    source_column: order_id        # what the additivity gate follows
+
+suppression:
+  repeat_window_days: 30           # same finding stays quiet this long
+
+max_extract_rows: 5000000

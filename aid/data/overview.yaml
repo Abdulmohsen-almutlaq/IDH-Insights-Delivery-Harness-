@@ -1,0 +1,62 @@
+# ORIENTATION — not evidence, never citable.
+#
+# What this database is, in a paragraph, so the planner knows where to aim
+# before it reads any table. Nothing here is proven and no number here may be
+# reported. Column-level facts live in semantics/<table>.yaml; relationships
+# live in joins.yaml. Repeating them here would recreate the drift this split
+# was made to remove.
+
+status: ORIENTATION
+rule: >-
+  Use this to decide where to look. Never quote it as a fact, never derive a
+  number from it, never cite it as evidence. If it contradicts a table's
+  semantics file or joins.yaml, those win — they were proven, this was written.
+
+what_this_is: >-
+  Olist, a Brazilian e-commerce marketplace. Sellers list products; customers
+  place orders; each order contains one or more items, is paid by one or more
+  payment instruments, and may receive a review. Roughly 100k orders across
+  2016-2018, with delivery timestamps and customer state.
+
+the_spine: >-
+  olist_orders is the centre. Everything hangs off order_id. Two tables hang off
+  it one-to-many — olist_order_items and olist_order_payments — and that pair is
+  the source of every fan-out risk here. olist_customers hangs off it
+  one-to-one. Products, sellers and the category translation are lookups reached
+  through items.
+
+where_the_money_is: >-
+  Revenue is olist_order_items.price. There is no order-level total column in
+  this dataset; SUM(price) GROUP BY order_id is how you get one.
+  olist_order_payments.payment_value is a DIFFERENT figure — it includes freight
+  and instalment structure. Pick one definition and say which; reconciling the
+  two is its own analysis, not a detail.
+
+the_time_axis: >-
+  olist_orders.order_purchase_timestamp. Item and payment tables carry their own
+  dates that are not the order date, so the time axis comes from orders.
+
+known_traps:
+  - >-
+    ITEMS x PAYMENTS. Both are one-to-many from orders, so joining them on
+    order_id alone multiplies both money columns and exits successfully. See
+    joins.yaml — it is recorded there as unsafe with the fix.
+  - >-
+    CUSTOMER COUNTING. olist_customers.customer_id is issued per ORDER, not per
+    person. COUNT(DISTINCT customer_id) is an order count wearing a customer
+    label. customer_unique_id is the person.
+  - >-
+    THE LAST MONTH IS USUALLY INCOMPLETE. Orders arrive continuously, so the
+    most recent period in any extract is partial and will look like a collapse.
+    Compare complete periods.
+
+table_roles:
+  olist_orders: spine — one row per order, carries status and the time axis
+  olist_order_items: one row per item line — where revenue lives
+  olist_order_payments: one row per payment instrument — a second, independent fan-out
+  olist_order_reviews: one row per review — a third fan-out from orders
+  olist_customers: one row per order's customer record, NOT per person
+  olist_products: lookup — product attributes and category
+  olist_sellers: lookup — seller location
+  product_category_name_translation: lookup — Portuguese to English category names
+  olist_geolocation: zip-prefix coordinates. No declared grain; not usable.

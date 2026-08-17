@@ -1,0 +1,55 @@
+# GENERATED DRAFT — not runnable until promoted.
+#
+# `_`-prefixed files are skipped by the runner and the CLI, so this file is
+# structurally inert until `aid watch promote` renames it. Review is a rename,
+# not a convention anyone can forget.
+#
+# Asked: track delivered revenue by customer state month over month across the whole history
+#
+# Join olist_order_payments to olist_orders and olist_customers at payment
+# grain, filter to order_status = 'delivered', and aggregate payment_value
+# by month and customer_state. The joins are many-to-one from payments, so
+# they do not change the grain or double-count payment_value. payment_value
+# is the chosen revenue measure and is additive at this grain.
+# Any review marker below blocks promotion until a human resolves it.
+
+id: delivered_revenue_by_state_monthly
+schedule: 0 8 * * MON
+question: >-
+  track delivered revenue by customer state month over month across the
+  whole history
+
+datasets: [olist_order_payments, olist_orders, olist_customers]
+dimensions: [customer_state]
+
+# The extract's output contract. The model writes the SQL; the watch owns the
+# column names, because control totals, dimensions and the time axis all refer
+# to them by name. validate_sql rejects a SELECT that does not alias to these.
+required_columns: [customer_state, order_purchase_timestamp, payment_value]
+
+materiality:
+  min_relative_change: 0.05
+  min_absolute_value: 5000.0
+
+  # Per-measure overrides. The absolute floor is in the measure's own
+  # unit, so a watch reporting two measures needs two of them — one
+  # number cannot mean both '100 reais' and '100 customers'.
+  per_measure:
+    delivered_revenue:
+      min_absolute_value: 130.0
+
+
+control_totals:
+  # Computed by the harness from the extract and never shown to the agent.
+  # The agent reports its own figure; a mismatch means its aggregation is wrong.
+  - metric: delivered_revenue
+    column: payment_value          # column in the EXTRACT
+    agg: sum
+    tolerance: 0.001
+    dataset: olist_order_payments
+    source_column: payment_value   # what the additivity gate follows
+
+suppression:
+  repeat_window_days: 14           # same finding stays quiet this long
+
+max_extract_rows: 5000000

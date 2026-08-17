@@ -1,0 +1,56 @@
+# GENERATED DRAFT — not runnable until promoted.
+#
+# `_`-prefixed files are skipped by the runner and the CLI, so this file is
+# structurally inert until `aid watch promote` renames it. Review is a rename,
+# not a convention anyone can forget.
+#
+# Asked: track the difference in order_delivered_carrier_date and order_delivered_customer_date. and what is the item that take much time
+#
+# Join order items to orders and products while keeping item grain. Compute
+# carrier-to-customer delivery days from the two order timestamps, filter to
+# delivered orders with both dates, use delivered-customer date as the time
+# axis, and monitor the average delivery delay by product to identify items
+# taking the most time.
+# Any review marker below blocks promotion until a human resolves it.
+
+id: olist_item_carrier_to_customer_delay
+schedule: 0 8 * * MON
+question: >-
+  Track the difference between order_delivered_carrier_date and
+  order_delivered_customer_date, and identify which items have the largest
+  carrier-to-customer delay.
+
+datasets: [olist_order_items, olist_orders, olist_products]
+dimensions: [product_id]
+
+# The extract's output contract. The model writes the SQL; the watch owns the
+# column names, because control totals, dimensions and the time axis all refer
+# to them by name. validate_sql rejects a SELECT that does not alias to these.
+required_columns: [product_id, order_delivered_carrier_date, order_delivered_customer_date, carrier_to_customer_delivery_days]
+
+materiality:
+  min_relative_change: 0.25
+  min_absolute_value: 1.0
+
+  # Per-measure overrides. The absolute floor is in the measure's own
+  # unit, so a watch reporting two measures needs two of them — one
+  # number cannot mean both '100 reais' and '100 customers'.
+  per_measure:
+    order_item_id:
+      min_absolute_value: 0.25
+
+
+control_totals:
+  # Computed by the harness from the extract and never shown to the agent.
+  # The agent reports its own figure; a mismatch means its aggregation is wrong.
+  - metric: carrier_to_customer_delivery_days
+    column: carrier_to_customer_delivery_days # column in the EXTRACT
+    agg: mean
+    tolerance: 0.001
+    dataset: olist_orders
+    source_column: order_delivered_customer_date # what the additivity gate follows
+
+suppression:
+  repeat_window_days: 14           # same finding stays quiet this long
+
+max_extract_rows: 150000

@@ -1,0 +1,48 @@
+# GENERATED DRAFT for olist_sellers — not loadable until promoted.
+#
+#   PROVEN   a query ran against every row. Believe it.
+#   SUSPECT  something looks wrong and nothing can prove it. Judge it.
+#   GUESSED  a model read the column name. This is what review is for.
+#
+# Resolve every review marker before `aid semantics promote olist_sellers`.
+
+table: olist_sellers
+description: Olist sellers with their geographic location. Each row identifies a unique seller.   # GUESSED
+grain: One row = one seller.
+grain_keys: [seller_id]
+# ^ PROVEN unique over 3,095 rows (0 duplicate key groups, 0 NULL keys)
+
+columns:
+  seller_id:
+    type: text
+    additive: false
+    role: key
+    meaning: Unique identifier for a seller.
+    # PROVEN part of the grain (PROVEN unique over 3,095 rows (0 duplicate key groups, 0 NULL keys))
+  seller_zip_code_prefix:
+    type: integer
+    additive: false
+    role: dimension
+    meaning: Prefix of the seller's Brazilian postal code, stored as integer. Leading zeros may be lost.
+  seller_city:
+    type: text
+    additive: false
+    role: dimension
+    meaning: City of the seller.
+    # PROVEN non-numeric (text) — cannot be summed
+  seller_state:
+    type: character
+    additive: false
+    role: dimension
+    meaning: State abbreviation of the seller.
+    # PROVEN non-numeric (character) — cannot be summed
+
+never_sum: []
+
+time_column: null   # PROVEN temporal columns available: none
+
+# Relationships live in aid/data/joins.yaml — one entry per PAIR of
+# tables, so the same edge is never described twice from both sides.
+
+warnings:
+  []

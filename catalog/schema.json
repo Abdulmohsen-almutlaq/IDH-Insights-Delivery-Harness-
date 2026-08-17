@@ -1,0 +1,970 @@
+{
+  "generated_at": "2026-08-11T23:57:45+00:00",
+  "dsn": "localhost:55432/aid",
+  "tables": [
+    {
+      "name": "olist_customers",
+      "row_count": 99441,
+      "columns": [
+        {
+          "name": "customer_id",
+          "type": "text",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 99441,
+          "is_unique": true,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "customer_unique_id",
+          "type": "text",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 96096,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "customer_zip_code_prefix",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 14994,
+          "is_unique": false,
+          "min": "1003",
+          "max": "99990",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "customer_city",
+          "type": "text",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 4119,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "customer_state",
+          "type": "character",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 27,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        }
+      ],
+      "sampled": false,
+      "has_semantics": true
+    },
+    {
+      "name": "olist_geolocation",
+      "row_count": 1000163,
+      "columns": [
+        {
+          "name": "geolocation_zip_code_prefix",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 19015,
+          "is_unique": false,
+          "min": "1001",
+          "max": "99990",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "geolocation_lat",
+          "type": "double precision",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 717372,
+          "is_unique": false,
+          "min": "-36.6053744107061",
+          "max": "45.06593318269697",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "geolocation_lng",
+          "type": "double precision",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 717615,
+          "is_unique": false,
+          "min": "-101.46676644931476",
+          "max": "121.10539381057764",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "geolocation_city",
+          "type": "text",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 8011,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "geolocation_state",
+          "type": "character",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 27,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        }
+      ],
+      "sampled": false,
+      "has_semantics": false
+    },
+    {
+      "name": "olist_order_items",
+      "row_count": 112650,
+      "columns": [
+        {
+          "name": "order_id",
+          "type": "text",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 98666,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "order_item_id",
+          "type": "integer",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 21,
+          "is_unique": false,
+          "min": "1",
+          "max": "21",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "product_id",
+          "type": "text",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 32951,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "seller_id",
+          "type": "text",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 3095,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "shipping_limit_date",
+          "type": "timestamp without time zone",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 93318,
+          "is_unique": false,
+          "min": "2016-09-19 00:15:34",
+          "max": "2020-04-09 22:35:08",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "price",
+          "type": "numeric",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 5968,
+          "is_unique": false,
+          "min": "0.85",
+          "max": "6735.00",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "freight_value",
+          "type": "numeric",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 6999,
+          "is_unique": false,
+          "min": "0.00",
+          "max": "409.68",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        }
+      ],
+      "sampled": false,
+      "has_semantics": true
+    },
+    {
+      "name": "olist_order_payments",
+      "row_count": 103886,
+      "columns": [
+        {
+          "name": "order_id",
+          "type": "text",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 99440,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "payment_sequential",
+          "type": "integer",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 29,
+          "is_unique": false,
+          "min": "1",
+          "max": "29",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "payment_type",
+          "type": "text",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 5,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": {
+            "credit_card": 76795,
+            "boleto": 19784,
+            "voucher": 5775,
+            "debit_card": 1529,
+            "not_defined": 3
+          },
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "payment_installments",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 24,
+          "is_unique": false,
+          "min": "0",
+          "max": "24",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "payment_value",
+          "type": "numeric",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 29077,
+          "is_unique": false,
+          "min": "0.00",
+          "max": "13664.08",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        }
+      ],
+      "sampled": false,
+      "has_semantics": true
+    },
+    {
+      "name": "olist_order_reviews",
+      "row_count": 99224,
+      "columns": [
+        {
+          "name": "review_id",
+          "type": "text",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 98410,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "order_id",
+          "type": "text",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 98673,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "review_score",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 5,
+          "is_unique": false,
+          "min": "1",
+          "max": "5",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "review_comment_title",
+          "type": "text",
+          "nullable": true,
+          "null_count": 87656,
+          "null_rate": 0.8834153027493349,
+          "n_distinct": 4527,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "review_comment_message",
+          "type": "text",
+          "nullable": true,
+          "null_count": 58247,
+          "null_rate": 0.5870253164556962,
+          "n_distinct": 36159,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "review_creation_date",
+          "type": "timestamp without time zone",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 636,
+          "is_unique": false,
+          "min": "2016-10-02 00:00:00",
+          "max": "2018-08-31 00:00:00",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "review_answer_timestamp",
+          "type": "timestamp without time zone",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 98248,
+          "is_unique": false,
+          "min": "2016-10-07 18:32:28",
+          "max": "2018-10-29 12:27:35",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        }
+      ],
+      "sampled": false,
+      "has_semantics": false
+    },
+    {
+      "name": "olist_orders",
+      "row_count": 99441,
+      "columns": [
+        {
+          "name": "order_id",
+          "type": "text",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 99441,
+          "is_unique": true,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "customer_id",
+          "type": "text",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 99441,
+          "is_unique": true,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "order_status",
+          "type": "text",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 8,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": {
+            "delivered": 96478,
+            "shipped": 1107,
+            "canceled": 625,
+            "unavailable": 609,
+            "invoiced": 314,
+            "processing": 301,
+            "created": 5,
+            "approved": 2
+          },
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "order_purchase_timestamp",
+          "type": "timestamp without time zone",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 98875,
+          "is_unique": false,
+          "min": "2016-09-04 21:15:19",
+          "max": "2018-10-17 17:30:18",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "order_approved_at",
+          "type": "timestamp without time zone",
+          "nullable": true,
+          "null_count": 160,
+          "null_rate": 0.0016089942780140988,
+          "n_distinct": 90733,
+          "is_unique": false,
+          "min": "2016-09-15 12:16:38",
+          "max": "2018-09-03 17:40:06",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "order_delivered_carrier_date",
+          "type": "timestamp without time zone",
+          "nullable": true,
+          "null_count": 1783,
+          "null_rate": 0.017930229985619613,
+          "n_distinct": 81018,
+          "is_unique": false,
+          "min": "2016-10-08 10:34:01",
+          "max": "2018-09-11 19:48:28",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "order_delivered_customer_date",
+          "type": "timestamp without time zone",
+          "nullable": true,
+          "null_count": 2965,
+          "null_rate": 0.02981667521444877,
+          "n_distinct": 95664,
+          "is_unique": false,
+          "min": "2016-10-11 13:46:32",
+          "max": "2018-10-17 13:22:46",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "order_estimated_delivery_date",
+          "type": "timestamp without time zone",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 459,
+          "is_unique": false,
+          "min": "2016-09-30 00:00:00",
+          "max": "2018-11-12 00:00:00",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        }
+      ],
+      "sampled": false,
+      "has_semantics": true
+    },
+    {
+      "name": "olist_products",
+      "row_count": 32951,
+      "columns": [
+        {
+          "name": "product_id",
+          "type": "text",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 32951,
+          "is_unique": true,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "product_category_name",
+          "type": "text",
+          "nullable": true,
+          "null_count": 610,
+          "null_rate": 0.018512336499651,
+          "n_distinct": 73,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "product_name_lenght",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 610,
+          "null_rate": 0.018512336499651,
+          "n_distinct": 66,
+          "is_unique": false,
+          "min": "5",
+          "max": "76",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "product_description_lenght",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 610,
+          "null_rate": 0.018512336499651,
+          "n_distinct": 2960,
+          "is_unique": false,
+          "min": "4",
+          "max": "3992",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "product_photos_qty",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 610,
+          "null_rate": 0.018512336499651,
+          "n_distinct": 19,
+          "is_unique": false,
+          "min": "1",
+          "max": "20",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "product_weight_g",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 2,
+          "null_rate": 6.069618524475737e-05,
+          "n_distinct": 2204,
+          "is_unique": false,
+          "min": "0",
+          "max": "40425",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "product_length_cm",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 2,
+          "null_rate": 6.069618524475737e-05,
+          "n_distinct": 99,
+          "is_unique": false,
+          "min": "7",
+          "max": "105",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "product_height_cm",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 2,
+          "null_rate": 6.069618524475737e-05,
+          "n_distinct": 102,
+          "is_unique": false,
+          "min": "2",
+          "max": "105",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "product_width_cm",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 2,
+          "null_rate": 6.069618524475737e-05,
+          "n_distinct": 95,
+          "is_unique": false,
+          "min": "6",
+          "max": "118",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        }
+      ],
+      "sampled": false,
+      "has_semantics": false
+    },
+    {
+      "name": "olist_sellers",
+      "row_count": 3095,
+      "columns": [
+        {
+          "name": "seller_id",
+          "type": "text",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 3095,
+          "is_unique": true,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "seller_zip_code_prefix",
+          "type": "integer",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 2246,
+          "is_unique": false,
+          "min": "1001",
+          "max": "99730",
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "seller_city",
+          "type": "text",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 611,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "seller_state",
+          "type": "character",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 23,
+          "is_unique": false,
+          "min": null,
+          "max": null,
+          "top_k": {
+            "SP": 1849,
+            "PR": 349,
+            "MG": 244,
+            "SC": 190,
+            "RJ": 171,
+            "RS": 129,
+            "GO": 40,
+            "DF": 30,
+            "ES": 23,
+            "BA": 19
+          },
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        }
+      ],
+      "sampled": false,
+      "has_semantics": false
+    },
+    {
+      "name": "product_category_name_translation",
+      "row_count": 71,
+      "columns": [
+        {
+          "name": "product_category_name",
+          "type": "text",
+          "nullable": false,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 71,
+          "is_unique": true,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        },
+        {
+          "name": "product_category_name_english",
+          "type": "text",
+          "nullable": true,
+          "null_count": 0,
+          "null_rate": 0.0,
+          "n_distinct": 71,
+          "is_unique": true,
+          "min": null,
+          "max": null,
+          "top_k": null,
+          "bounded_unit_interval": false,
+          "ratio_of": null
+        }
+      ],
+      "sampled": false,
+      "has_semantics": false
+    }
+  ],
+  "joins": [
+    {
+      "left": "olist_customers",
+      "right": "olist_orders",
+      "key": "customer_id",
+      "kind": "ONE-TO-ONE",
+      "left_unique": true,
+      "right_unique": true
+    },
+    {
+      "left": "olist_order_items",
+      "right": "olist_order_payments",
+      "key": "order_id",
+      "kind": "MANY-TO-MANY",
+      "left_unique": false,
+      "right_unique": false
+    },
+    {
+      "left": "olist_order_items",
+      "right": "olist_order_reviews",
+      "key": "order_id",
+      "kind": "MANY-TO-MANY",
+      "left_unique": false,
+      "right_unique": false
+    },
+    {
+      "left": "olist_order_items",
+      "right": "olist_orders",
+      "key": "order_id",
+      "kind": "MANY-TO-ONE",
+      "left_unique": false,
+      "right_unique": true
+    },
+    {
+      "left": "olist_order_items",
+      "right": "olist_products",
+      "key": "product_id",
+      "kind": "MANY-TO-ONE",
+      "left_unique": false,
+      "right_unique": true
+    },
+    {
+      "left": "olist_order_items",
+      "right": "olist_sellers",
+      "key": "seller_id",
+      "kind": "MANY-TO-ONE",
+      "left_unique": false,
+      "right_unique": true
+    },
+    {
+      "left": "olist_order_payments",
+      "right": "olist_order_reviews",
+      "key": "order_id",
+      "kind": "MANY-TO-MANY",
+      "left_unique": false,
+      "right_unique": false
+    },
+    {
+      "left": "olist_order_payments",
+      "right": "olist_orders",
+      "key": "order_id",
+      "kind": "MANY-TO-ONE",
+      "left_unique": false,
+      "right_unique": true
+    },
+    {
+      "left": "olist_order_reviews",
+      "right": "olist_orders",
+      "key": "order_id",
+      "kind": "MANY-TO-ONE",
+      "left_unique": false,
+      "right_unique": true
+    },
+    {
+      "left": "olist_products",
+      "right": "product_category_name_translation",
+      "key": "product_category_name",
+      "kind": "MANY-TO-ONE",
+      "left_unique": false,
+      "right_unique": true
+    }
+  ],
+  "grains": {
+    "olist_customers": {
+      "keys": [
+        "customer_id"
+      ],
+      "holds": true,
+      "total_rows": 99441,
+      "duplicate_groups": 0,
+      "null_key_rows": 0,
+      "sampled": false
+    },
+    "olist_orders": {
+      "keys": [
+        "order_id"
+      ],
+      "holds": true,
+      "total_rows": 99441,
+      "duplicate_groups": 0,
+      "null_key_rows": 0,
+      "sampled": false
+    },
+    "olist_products": {
+      "keys": [
+        "product_id"
+      ],
+      "holds": true,
+      "total_rows": 32951,
+      "duplicate_groups": 0,
+      "null_key_rows": 0,
+      "sampled": false
+    },
+    "olist_sellers": {
+      "keys": [
+        "seller_id"
+      ],
+      "holds": true,
+      "total_rows": 3095,
+      "duplicate_groups": 0,
+      "null_key_rows": 0,
+      "sampled": false
+    },
+    "product_category_name_translation": {
+      "keys": [
+        "product_category_name"
+      ],
+      "holds": true,
+      "total_rows": 71,
+      "duplicate_groups": 0,
+      "null_key_rows": 0,
+      "sampled": false
+    }
+  },
+  "orphan_semantics": [
+    "orders"
+  ],
+  "fingerprint": "e3b412b7d3dad7fc"
+}

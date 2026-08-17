@@ -1,0 +1,78 @@
+# Serves the built SPA and proxies /api to the read-only backend.
+#
+# Port 8080, not 80: ports below 1024 need root, and this container runs as the
+# unprivileged `nginx` user.
+
+server {
+    listen 8080;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Vite emits content-hashed filenames, so assets are immutable and the
+    # browser never needs to revalidate them.
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable" always;
+        access_log off;
+        try_files $uri =404;
+    }
+
+    location ~* \.(woff2?|png|svg|ico)$ {
+        expires 30d;
+        add_header Cache-Control "public" always;
+        access_log off;
+    }
+
+    # index.html is the ONLY unhashed file. It must never be cached, or a
+    # browser keeps pointing at asset hashes that no longer exist after a
+    # deploy — the classic "hard refresh fixes it" bug.
+    location = /index.html {
+        add_header Cache-Control "no-store, must-revalidate" always;
+    }
+
+    location = /healthz {
+        access_log off;
+        add_header Content-Type text/plain;
+        return 200 "ok\n";
+    }
+
+    # The API. `host.docker.internal` reaches uvicorn on the host; override with
+    # an upstream service name via docker-compose when the API is containerised.
+    location /api/ {
+        proxy_pass http://${AID_API_UPSTREAM}/api/;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # A run takes 30-90s; the default 60s read timeout would cut off any
+        # future streaming endpoint mid-flight.
+        proxy_connect_timeout 10s;
+        proxy_read_timeout    300s;
+        proxy_buffering       off;
+    }
+
+    # Client-side routing: /runs/<id> is a React route, not a file on disk.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_proxied any;
+    gzip_comp_level 6;
+    gzip_types text/plain text/css application/javascript application/json
+               image/svg+xml application/wasm;
+
+    # Static, self-contained app: no inline scripts, no third-party origins.
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options        "DENY"    always;
+    add_header Referrer-Policy        "no-referrer" always;
+
+    client_max_body_size 1m;
+    server_tokens off;
+}

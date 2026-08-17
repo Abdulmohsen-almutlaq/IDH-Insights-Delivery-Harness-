@@ -1,0 +1,471 @@
+{
+  "nodes": [
+    {
+      "id": "aqr_data_semantics__draft_olist_geolocation_olist_geolocation",
+      "label": "olist_geolocation (draft semantics)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_olist_geolocation.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Geocoded lat/lng reference for Brazilian CEP zip-code prefixes, with city and state. GRAIN UNKNOWN: no proposed key set survived testing -- zip_code_prefix alone leaves 17,972 duplicate key groups over 1,000,163 rows, and even all five columns together leave 128,174 duplicate groups. The file deliberately declares grain: UNKNOWN and grain_keys: [] so the table stays unqueryable, on the stated principle that an unknown grain makes every aggregate unverifiable; the planner must not use it until a real key set is declared and proven. never_sum is empty only because every column is already non-additive (all dimensions; city/state PROVEN non-numeric). No time_column: PROVEN no temporal columns exist. City spelling is inconsistent (accented vs unaccented). Unpromoted draft (_draft_ prefix) -- structurally inert until `aqr semantics promote olist_geolocation`."
+    },
+    {
+      "id": "aqr_data_semantics__draft_olist_order_reviews_olist_order_reviews",
+      "label": "olist_order_reviews (draft semantics, answer-timestamp grain)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_olist_order_reviews.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Grain declared as one row = one review answer/response event, keyed [order_id, review_answer_timestamp], PROVEN unique over 99,224 rows (0 duplicate key groups, 0 NULL keys). Rationale for choosing the timestamp as part of the key: review_id alone is NOT unique in the profiled data, so a single review with multiple answer/update events would collapse. time_column is review_answer_timestamp (GUESSED) and that column carries role: key -- this differs from the non-draft file for the same table, which picks review_creation_date as the time axis and treats answer_timestamp as a plain timestamp. review_score is typed integer/role measure but carries a SUSPECT marker: only 5 distinct values spanning 1..5, so it is ordinal, summing is meaningless and averaging must be done carefully. Fan-out warnings: NEVER join to olist_order_items or olist_order_payments on order_id alone -- PROVEN MANY-TO-MANY on both, which multiplies every measure on both sides; aggregate one side to its own grain first. Join to olist_orders is PROVEN MANY-TO-ONE and safe. PROVEN over half NULL: review_comment_title, review_comment_message -- filters and joins on these silently drop most rows. Unpromoted draft (_draft_ prefix) -- structurally inert."
+    },
+    {
+      "id": "aqr_data_semantics__draft_olist_sellers_olist_sellers",
+      "label": "olist_sellers (draft semantics, geographic variant)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_olist_sellers.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Sellers dimension with geographic location. Grain: one row = one seller, keyed [seller_id], PROVEN unique over 3,095 rows (0 duplicate key groups, 0 NULL keys). seller_zip_code_prefix is an integer but is an identifier, and the file flags that leading zeros may be lost by the integer storage -- a data-fidelity caveat, not a measure. seller_city and seller_state are PROVEN non-numeric and cannot be summed. never_sum is empty and no time_column exists (PROVEN no temporal columns). Only declared join is olist_order_items, PROVEN MANY-TO-ONE (seller_id non-unique in order_items, unique here), so joining sellers onto item lines is safe and does not change grain. No warnings. Unpromoted draft (_draft_ prefix) -- structurally inert."
+    },
+    {
+      "id": "aqr_data_semantics__draft_product_category_name_translation_product_category_name_translation",
+      "label": "product_category_name_translation (draft semantics, PK-emphasis variant)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_product_category_name_translation.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Portuguese-to-English product category lookup. Grain: one row = one category translation, keyed [product_category_name], PROVEN unique over 71 rows (0 duplicate key groups, 0 NULL keys). Design note: product_category_name_english is ALSO PROVEN unique over 71 rows, but is deliberately treated as a descriptive label rather than the table key -- and being unique makes it an identifier, not a measure. never_sum empty, no time_column (PROVEN none). Join to olist_products is PROVEN MANY-TO-ONE (product_category_name non-unique in olist_products, unique here), so it is a safe enrichment that does not fan out. No warnings. Unpromoted draft (_draft_ prefix) -- structurally inert."
+    },
+    {
+      "id": "aqr_data_semantics_olist_customers_olist_customers",
+      "label": "olist_customers (semantics)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_customers.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Grain: one row = one customer-ORDER association, keyed [customer_id]. The central trap declared here: customer_id is unique in this table but is NOT a person -- Olist issues a new customer_id per order, so COUNT(DISTINCT customer_id) is an order count wearing a customer label. customer_unique_id is the stable person identifier and is deliberately NOT unique here (a repeat buyer appears once per order); it is the column to use for any 'how many customers' question. never_sum: [customer_zip_code_prefix] -- it is an integer but an identifier, never sum or average it. customer_state (char(2), 27 values) is declared THE region dimension for the dataset, preferred over free-text inconsistently-cased customer_city for grouping; it is heavily concentrated, SP alone being ~40% of volume, which matters for any regional comparison. No time_column. Join to olist_orders on customer_id is one-to-one in practice and SAFE. customer_zip_code_prefix (first 5 postcode digits) joins to olist_geolocation."
+    },
+    {
+      "id": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "label": "olist_order_items (semantics)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_items.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Grain: one row = one item line within an order, keyed [order_id, order_item_id]. The single most important declared fact: order_id is NOT unique here -- an order with 3 items has 3 rows -- and order_item_id is a within-order sequence number unique only in combination. price (numeric BRL, additive) is declared THE revenue column, safe to sum at any grain; the file states there is no order-level total column anywhere in the dataset, so SUM(price) GROUP BY order_id is how an order total is produced. freight_value is additive but revenue analysis usually excludes it -- the file demands the choice be made explicitly. shipping_limit_date is the seller's deadline, NOT the order date; olist_orders owns the time axis, hence time_column: null here. never_sum is empty. Fan-out warning: NEVER join to olist_order_payments on order_id alone -- both are one-to-many from orders, so the join is many-to-many and multiplies BOTH price and payment_value (3 items x 2 payments = 6 rows, triple revenue); aggregate one side to order grain first. Regional revenue requires two hops, order_items -> orders -> customers, to reach customer_state; both hops are many-to-one so the grain stays at item level and SUM(price) remains correct. Joins to olist_orders, olist_products and olist_sellers are all many-to-one and SAFE."
+    },
+    {
+      "id": "aqr_data_semantics_olist_order_payments_olist_order_payments",
+      "label": "olist_order_payments (semantics)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_payments.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Grain: one row = one payment INSTRUMENT used on an order, keyed [order_id, payment_sequential]. order_id is not unique -- an order split across two cards has 2 rows. never_sum: [payment_installments] -- it is a count, not a measure. payment_value (numeric BRL) is additive AT THIS GRAIN ONLY; it sums to roughly item price + freight per order but is a DIFFERENT figure from order_items.price and the two must not be mixed in one total. The file names this table the SECOND independent fan-out in the dataset: it and olist_order_items are both one-to-many from olist_orders, so joining them directly on order_id is many-to-many, silently multiplies both money columns, and exits successfully -- described as the single most likely way to produce a confidently wrong revenue number. Rationale for the revenue-definition rule: payment_value and order_items.price measure different things (payments include freight and instalment structure), so one must be picked as THE revenue definition and stated; reconciling them is its own analysis. No time_column. Join to olist_orders is many-to-one and SAFE."
+    },
+    {
+      "id": "aqr_data_semantics_olist_order_reviews_olist_order_reviews",
+      "label": "olist_order_reviews (semantics, review-id grain)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_reviews.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Grain: one row = one order review (a review_id/order_id pair), keyed [review_id, order_id], PROVEN unique over 99,224 rows (0 duplicate key groups, 0 NULL keys). Rationale for the composite key: review_id has duplicates in the source data so it is not unique alone, and order_id is not unique because an order can carry multiple review records. time_column is review_creation_date, declared the main time axis for reviews, with review_answer_timestamp kept as a plain role: timestamp for when the seller answered -- this is the point of divergence from the _draft_ file for the same table, which instead elevates review_answer_timestamp to the time axis and to key role. review_score is typed as a measure but flagged SUSPECT ordinal/categorical: only 5 distinct values spanning 1..5, summing a code is meaningless. Fan-out warnings: NEVER join to olist_order_items or olist_order_payments on order_id alone -- PROVEN MANY-TO-MANY on both sides, multiplying every measure; aggregate one side to its own grain first. Join to olist_orders is PROVEN MANY-TO-ONE. PROVEN over half NULL: review_comment_title, review_comment_message -- filters and joins on these silently drop most rows. NOTE: file name lacks the _draft_ prefix but the body still carries the GENERATED DRAFT / not-loadable-until-promoted header."
+    },
+    {
+      "id": "aqr_data_semantics_olist_orders_olist_orders",
+      "label": "olist_orders (semantics)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_orders.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Grain: one row = one order, keyed [order_id]. Declared as the ONLY Olist table where order_id is unique -- which is what makes it the safe hub for every order_id join. customer_id is a per-order FK, explicitly not a stable person key (that is customers.customer_unique_id). order_status has 8 values (delivered, shipped, canceled, unavailable, invoiced, processing, approved, created); revenue analysis should filter to delivered/shipped because canceled and unavailable orders STILL have item rows carrying a price. time_column is order_purchase_timestamp, the time axis for revenue analysis; order_approved_at, order_delivered_carrier_date and order_delivered_customer_date are nullable, and delay analysis is delivered_customer_date minus order_estimated_delivery_date. never_sum empty. Key warning: this table has NO revenue column -- revenue lives in olist_order_items.price at item grain, so joining to get revenue CHANGES the grain from order to item and afterwards one row is an item, not an order. Joining to olist_customers is many-to-one and safe, and is how customer_state is reached for regional analysis without changing grain; joins to olist_order_items and olist_order_payments are ONE-TO-MANY and FAN OUT. Coverage caveat: the dataset spans 2016-09 to 2018-10 but the first and last months are sparse, so a period-over-period watch on the final partial month reads as a collapse -- filter to complete periods."
+    },
+    {
+      "id": "aqr_data_semantics_olist_products_olist_products",
+      "label": "olist_products (semantics)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_products.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Product catalog. Grain: one row = one product, keyed [product_id], PROVEN unique over 32,951 rows (0 duplicate key groups, 0 NULL keys). Additivity rationale: only product_weight_g is marked additive; the package dimension columns product_length_cm / product_height_cm / product_width_cm are role: measure but additive: false with the explicit reason that summing them across products is not meaningful, and product_name_lenght / product_description_lenght / product_photos_qty are likewise non-additive descriptive counts. Several additive and unit values carry GUESSED[...] CONFIRM markers -- unresolved review debt. Source column names carry the upstream typo 'lenght'. product_category_name is null for 1.9% of rows and joins to product_category_name_translation for English names. never_sum is empty (non-additivity is expressed per column instead) and there is no time_column (PROVEN none). Joins: olist_order_items PROVEN MANY-TO-ONE on product_id, product_category_name_translation PROVEN MANY-TO-ONE on product_category_name -- both safe. No warnings. NOTE: file name lacks the _draft_ prefix but the body still carries the GENERATED DRAFT / not-loadable-until-promoted header."
+    },
+    {
+      "id": "aqr_data_semantics_olist_sellers_olist_sellers",
+      "label": "olist_sellers (semantics, dimension variant)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_sellers.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Sellers dimension table: one row per seller on the Olist marketplace, keyed [seller_id], PROVEN unique over 3,095 rows (0 duplicate key groups, 0 NULL keys). seller_zip_code_prefix is left explicitly AMBIGUOUS here -- the file records that it is unclear whether it is the true first-five-digit CEP prefix or an anonymized area code, and marks it GUESSED from name and type, CONFIRM. This is the divergence from the _draft_ sellers file, which instead states it is a real prefix and warns about lost leading zeros. seller_city and seller_state are PROVEN non-numeric. never_sum empty, no time_column (PROVEN none). Only join is olist_order_items, PROVEN MANY-TO-ONE, safe. No warnings. NOTE: file name lacks the _draft_ prefix but the body still carries the GENERATED DRAFT / not-loadable-until-promoted header."
+    },
+    {
+      "id": "aqr_data_semantics_product_category_name_translation_product_category_name_translation",
+      "label": "product_category_name_translation (semantics, lookup variant)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\product_category_name_translation.yaml",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Translation/lookup table mapping Portuguese product category names to English. Grain: one row = one Portuguese category name and its English translation, keyed [product_category_name], PROVEN unique over 71 rows (0 duplicate key groups, 0 NULL keys). product_category_name_english is PROVEN unique over 71 rows too and is therefore recorded as an identifier, not a measure, but is kept as a display/dimension value rather than the key. never_sum empty, no time_column (PROVEN none). Join to olist_products is PROVEN MANY-TO-ONE, so category enrichment does not fan out product rows. No warnings. NOTE: file name lacks the _draft_ prefix but the body still carries the GENERATED DRAFT / not-loadable-until-promoted header."
+    }
+  ],
+  "edges": [
+    {
+      "source": "aqr_data_semantics_olist_customers_olist_customers",
+      "target": "aqr_data_semantics_olist_orders_olist_orders",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_customers.yaml",
+      "source_location": "join_keys.olist_orders",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_customers_olist_customers",
+      "target": "aqr_data_semantics__draft_olist_geolocation_olist_geolocation",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_customers.yaml",
+      "source_location": "columns.customer_zip_code_prefix.meaning",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "target": "aqr_data_semantics_olist_orders_olist_orders",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_items.yaml",
+      "source_location": "join_keys.olist_orders",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "target": "aqr_data_semantics_olist_products_olist_products",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_items.yaml",
+      "source_location": "join_keys.olist_products",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "target": "aqr_data_semantics_olist_sellers_olist_sellers",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_items.yaml",
+      "source_location": "join_keys.olist_sellers",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "target": "aqr_data_semantics_olist_order_payments_olist_order_payments",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_items.yaml",
+      "source_location": "warnings[0] - many-to-many fan-out on order_id, forbidden join",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "target": "aqr_data_semantics_olist_customers_olist_customers",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_items.yaml",
+      "source_location": "warnings[2] - two-hop order_items -> orders -> customers for customer_state",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_order_payments_olist_order_payments",
+      "target": "aqr_data_semantics_olist_orders_olist_orders",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_payments.yaml",
+      "source_location": "join_keys.olist_orders",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_order_payments_olist_order_payments",
+      "target": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_payments.yaml",
+      "source_location": "warnings[0] - SECOND independent fan-out; direct order_id join is many-to-many",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_orders_olist_orders",
+      "target": "aqr_data_semantics_olist_customers_olist_customers",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_orders.yaml",
+      "source_location": "join_keys.olist_customers (many-to-one, SAFE)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_orders_olist_orders",
+      "target": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_orders.yaml",
+      "source_location": "join_keys.olist_order_items (ONE-TO-MANY, FANS OUT)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_orders_olist_orders",
+      "target": "aqr_data_semantics_olist_order_payments_olist_order_payments",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_orders.yaml",
+      "source_location": "join_keys.olist_order_payments (ONE-TO-MANY, FANS OUT)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_order_reviews_olist_order_reviews",
+      "target": "aqr_data_semantics_olist_orders_olist_orders",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_reviews.yaml",
+      "source_location": "join_keys.olist_orders (PROVEN MANY-TO-ONE)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_order_reviews_olist_order_reviews",
+      "target": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_reviews.yaml",
+      "source_location": "join_keys.olist_order_items (PROVEN MANY-TO-MANY, forbidden on order_id alone)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_order_reviews_olist_order_reviews",
+      "target": "aqr_data_semantics_olist_order_payments_olist_order_payments",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_reviews.yaml",
+      "source_location": "join_keys.olist_order_payments (PROVEN MANY-TO-MANY, forbidden on order_id alone)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics__draft_olist_order_reviews_olist_order_reviews",
+      "target": "aqr_data_semantics_olist_orders_olist_orders",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_olist_order_reviews.yaml",
+      "source_location": "join_keys.olist_orders (PROVEN MANY-TO-ONE)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics__draft_olist_order_reviews_olist_order_reviews",
+      "target": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_olist_order_reviews.yaml",
+      "source_location": "join_keys.olist_order_items (PROVEN MANY-TO-MANY, forbidden on order_id alone)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics__draft_olist_order_reviews_olist_order_reviews",
+      "target": "aqr_data_semantics_olist_order_payments_olist_order_payments",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_olist_order_reviews.yaml",
+      "source_location": "join_keys.olist_order_payments (PROVEN MANY-TO-MANY, forbidden on order_id alone)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_products_olist_products",
+      "target": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_products.yaml",
+      "source_location": "join_keys.olist_order_items (PROVEN MANY-TO-ONE on product_id)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_products_olist_products",
+      "target": "aqr_data_semantics_product_category_name_translation_product_category_name_translation",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_products.yaml",
+      "source_location": "join_keys.product_category_name_translation (PROVEN MANY-TO-ONE on product_category_name)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_sellers_olist_sellers",
+      "target": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_sellers.yaml",
+      "source_location": "join_keys.olist_order_items (PROVEN MANY-TO-ONE on seller_id)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics__draft_olist_sellers_olist_sellers",
+      "target": "aqr_data_semantics_olist_order_items_olist_order_items",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_olist_sellers.yaml",
+      "source_location": "join_keys.olist_order_items (PROVEN MANY-TO-ONE on seller_id)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_product_category_name_translation_product_category_name_translation",
+      "target": "aqr_data_semantics_olist_products_olist_products",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\product_category_name_translation.yaml",
+      "source_location": "join_keys.olist_products (PROVEN MANY-TO-ONE)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics__draft_product_category_name_translation_product_category_name_translation",
+      "target": "aqr_data_semantics_olist_products_olist_products",
+      "relation": "shares_data_with",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_product_category_name_translation.yaml",
+      "source_location": "join_keys.olist_products (PROVEN MANY-TO-ONE)",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics__draft_olist_order_reviews_olist_order_reviews",
+      "target": "aqr_data_semantics_olist_order_reviews_olist_order_reviews",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.95,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_olist_order_reviews.yaml",
+      "source_location": "Two competing semantics declarations for the same table olist_order_reviews: draft keys [order_id, review_answer_timestamp] with time_column review_answer_timestamp; non-draft keys [review_id, order_id] with time_column review_creation_date. Both PROVEN unique over 99,224 rows, so the keys do not contradict, but the declared time axis does.",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics__draft_olist_sellers_olist_sellers",
+      "target": "aqr_data_semantics_olist_sellers_olist_sellers",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.95,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_olist_sellers.yaml",
+      "source_location": "Two competing semantics declarations for the same table olist_sellers; identical grain and joins, differing only in the reading of seller_zip_code_prefix (real CEP prefix with lost leading zeros vs possibly anonymized area code).",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics__draft_product_category_name_translation_product_category_name_translation",
+      "target": "aqr_data_semantics_product_category_name_translation_product_category_name_translation",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.95,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_product_category_name_translation.yaml",
+      "source_location": "Two competing semantics declarations for the same table product_category_name_translation; identical grain, keys, joins and proofs, differing only in wording.",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics_olist_customers_olist_customers",
+      "target": "aqr_data_semantics_olist_order_payments_olist_order_payments",
+      "relation": "semantically_similar_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_customers.yaml",
+      "source_location": "These are the only two files in the set with a non-empty never_sum list -- customer_zip_code_prefix and payment_installments. Both are integer columns that a naive planner would treat as measures but which are an identifier and a count respectively. Same hazard class, no structural link between the tables.",
+      "weight": 1.0
+    },
+    {
+      "source": "aqr_data_semantics__draft_olist_sellers_olist_sellers",
+      "target": "aqr_data_semantics__draft_olist_geolocation_olist_geolocation",
+      "relation": "semantically_similar_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\_draft_olist_sellers.yaml",
+      "source_location": "seller_zip_code_prefix is the same Brazilian CEP-prefix concept as geolocation_zip_code_prefix, and olist_customers explicitly declares the equivalent join to olist_geolocation -- yet olist_sellers declares no such join. Identically shaped geography key, undeclared linkage.",
+      "weight": 1.0
+    }
+  ],
+  "hyperedges": [
+    {
+      "id": "order_id_fan_out_hazard",
+      "label": "Order-grain fan-out hazard on order_id",
+      "nodes": [
+        "aqr_data_semantics_olist_orders_olist_orders",
+        "aqr_data_semantics_olist_order_items_olist_order_items",
+        "aqr_data_semantics_olist_order_payments_olist_order_payments",
+        "aqr_data_semantics_olist_order_reviews_olist_order_reviews"
+      ],
+      "relation": "participate_in",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_order_payments.yaml"
+    },
+    {
+      "id": "brazilian_geography_dimension",
+      "label": "Brazilian zip-prefix and state geography dimension",
+      "nodes": [
+        "aqr_data_semantics_olist_customers_olist_customers",
+        "aqr_data_semantics_olist_sellers_olist_sellers",
+        "aqr_data_semantics__draft_olist_geolocation_olist_geolocation"
+      ],
+      "relation": "form",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "source_file": "C:\\Users\\abdul\\Desktop\\GitHub Projects\\AgneticQReproter\\aqr\\data\\semantics\\olist_customers.yaml"
+    }
+  ],
+  "input_tokens": 0,
+  "output_tokens": 0
+}

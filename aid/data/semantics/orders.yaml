@@ -1,0 +1,52 @@
+# Source-table semantics. The highest-value artifact in the repo: this is what
+# the planner reads before writing SQL, and what derive_semantics propagates
+# from. Generated SQL against tables the model does not understand is the #1
+# source of confidently wrong numbers, and it throws no error.
+
+table: orders
+grain: "one row = one order line (order_id, line_no)"
+grain_keys: [order_id, line_no]
+
+columns:
+  order_id:
+    type: string
+    meaning: "Order identifier. NOT unique in this table — one order has many lines."
+  line_no:
+    type: int
+    meaning: "Line number within the order. Unique only together with order_id."
+  region_id:
+    type: string
+    meaning: "FK to regions.region_id."
+  order_ts:
+    type: timestamp
+    meaning: "Order placement time, UTC."
+  line_revenue:
+    type: double
+    unit: USD
+    additive: true
+    meaning: "Revenue for this line. Safe to sum at any grain."
+  order_total:
+    type: double
+    unit: USD
+    additive: false
+    meaning: >-
+      Total for the WHOLE order, repeated on every line of that order.
+      Summing this across lines multiplies revenue by the line count.
+  avg_unit_price:
+    type: double
+    unit: USD
+    additive: false
+    meaning: "Per-line average. A ratio — average it weighted, never sum it."
+
+never_sum: [order_total, avg_unit_price]
+
+time_column: order_ts
+
+# Relationships live in aid/data/joins.yaml — one entry per PAIR of
+# tables, so the same edge is never described twice from both sides.
+
+warnings:
+  - >-
+    Use line_revenue for revenue totals. order_total exists for reconciliation
+    against source systems only and must be de-duplicated to order grain before
+    it means anything.

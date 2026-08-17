@@ -1,0 +1,51 @@
+table: olist_orders
+grain: "one row = one order"
+grain_keys: [order_id]
+
+columns:
+  order_id:
+    type: text
+    meaning: "Order identifier. UNIQUE in this table — this is the only Olist table where it is."
+  customer_id:
+    type: text
+    meaning: >-
+      FK to olist_customers.customer_id. Note: this is per-order, NOT a stable
+      person. The stable person key is customers.customer_unique_id.
+  order_status:
+    type: text
+    meaning: >-
+      One of: delivered, shipped, canceled, unavailable, invoiced, processing,
+      approved, created. Revenue analysis should filter to delivered/shipped —
+      canceled and unavailable orders still have item rows with a price.
+  order_purchase_timestamp:
+    type: timestamp
+    meaning: "When the order was placed. The time axis for revenue analysis."
+  order_approved_at:
+    type: timestamp
+    meaning: "Payment approval time. Nullable."
+  order_delivered_carrier_date:
+    type: timestamp
+    meaning: "Handover to logistics partner. Nullable."
+  order_delivered_customer_date:
+    type: timestamp
+    meaning: "Actual delivery to customer. Nullable — null for undelivered orders."
+  order_estimated_delivery_date:
+    type: timestamp
+    meaning: "Promised delivery date. Delay analysis = delivered_customer_date - this."
+
+never_sum: []
+
+time_column: order_purchase_timestamp
+
+# Relationships live in aid/data/joins.yaml — one entry per PAIR of
+# tables, so the same edge is never described twice from both sides.
+
+warnings:
+  - >-
+    This table has no revenue column. Revenue lives in olist_order_items.price,
+    at item grain. Joining to get revenue changes the grain from order to item —
+    after that join, one row is an item, not an order.
+  - >-
+    The dataset spans 2016-09 to 2018-10, but the first and last months are
+    sparse. A period-over-period watch on the final partial month will read as a
+    collapse. Filter to complete periods.

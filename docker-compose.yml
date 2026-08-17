@@ -1,0 +1,81 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: aid-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aid}
+      POSTGRES_USER: ${POSTGRES_USER:-aid_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aid_dev_only}
+      # Skip fsync-heavy defaults during initdb; this is a dev/analytics box.
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    ports:
+      # 55432 on the host, not 5432: Windows/Hyper-V reserves 5355-5454 and
+      # binding inside a reserved range fails with a permissions error.
+      # Container-internal port stays 5432.
+      - "${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # The seed script and the connector both wait on this rather than sleeping.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aid_admin} -d ${POSTGRES_DB:-aid}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    shm_size: 256mb
+    command:
+      - postgres
+      # --- tuned for bulk COPY load + analytical scans, not OLTP concurrency ---
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=2GB
+      - -c
+      - work_mem=64MB                    # per-sort/hash: aggregations over order_items
+      - -c
+      - maintenance_work_mem=512MB       # index builds after the load
+      - -c
+      - max_wal_size=4GB                 # fewer checkpoints while COPYing
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - synchronous_commit=off           # dev box; trades crash durability for load speed
+      - -c
+      - random_page_cost=1.1             # SSD
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - jit=off                          # compile overhead outweighs gain at this scale
+      - -c
+      - track_io_timing=on
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    image: aid-web:1
+    container_name: aid-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    environment:
+      # The read-only API. Runs on the host by default:
+      #   uvicorn aid.api:app --host 127.0.0.1
+      # Point this at a service name instead once the API is containerised.
+      AID_API_UPSTREAM: ${AID_API_UPSTREAM:-host.docker.internal:8000}
+    extra_hosts:
+      # Linux does not resolve host.docker.internal by default; Docker Desktop
+      # does. Declaring it makes the same compose file work on both.
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  pgdata:
+    name: aid-pgdata

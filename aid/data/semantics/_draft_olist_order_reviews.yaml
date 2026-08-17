@@ -1,0 +1,70 @@
+# GENERATED DRAFT for olist_order_reviews — not loadable until promoted.
+#
+#   PROVEN   a query ran against every row. Believe it.
+#   SUSPECT  something looks wrong and nothing can prove it. Judge it.
+#   GUESSED  a model read the column name. This is what review is for.
+#
+# Resolve every review marker before `aid semantics promote olist_order_reviews`.
+
+table: olist_order_reviews
+description: Olist order reviews. Each row appears to capture a customer review response/answer event for an order. order_id can repeat (multiple reviews per order) and review_id can repeat (multiple answer timestamps per review).   # GUESSED
+grain: One row = one review answer/response event. Likely unique by review_id + review_answer_timestamp; review_id alone is not unique in the profiled data.
+grain_keys: [order_id, review_answer_timestamp]
+# ^ PROVEN unique over 99,224 rows (0 duplicate key groups, 0 NULL keys)
+
+columns:
+  review_id:
+    type: text
+    additive: false
+    role: key
+    meaning: Identifier for a review. Not unique by itself in this table; likely repeats when a single review has multiple answer/update events.
+    # PROVEN non-numeric (text) — cannot be summed
+  order_id:
+    type: text
+    additive: false
+    role: key
+    meaning: Foreign key to the order being reviewed. Can repeat because an order may have multiple reviews/answers.
+    # PROVEN part of the grain (PROVEN unique over 99,224 rows (0 duplicate key groups, 0 NULL keys))
+  review_score:
+    type: integer
+    unit: stars
+    additive: false
+    role: measure
+    meaning: Customer rating between 1 and 5. A score/rating, so summing is not meaningful; averaging can be done carefully.
+    # SUSPECT ordinal/categorical, not a measure: only 5 distinct values spanning 1..5. Summing a count or a code is meaningless. Judge from the column's purpose.
+  review_comment_title:
+    type: text
+    additive: false
+    role: metadata
+    meaning: Optional title supplied by customer; free text, mostly empty.
+    # PROVEN non-numeric (text) — cannot be summed
+  review_comment_message:
+    type: text
+    additive: false
+    role: metadata
+    meaning: Optional review text supplied by customer; free text, largely empty.
+    # PROVEN non-numeric (text) — cannot be summed
+  review_creation_date:
+    type: timestamp without time zone
+    additive: false
+    role: timestamp
+    meaning: Date the review was created; profiled values carry midnight time component so this is effectively a date.
+    # PROVEN non-numeric (timestamp without time zone) — cannot be summed
+  review_answer_timestamp:
+    type: timestamp without time zone
+    additive: false
+    role: key
+    meaning: Precise timestamp when the review was answered/updated. Used with review_id to distinguish multiple rows for the same review.
+    # PROVEN part of the grain (PROVEN unique over 99,224 rows (0 duplicate key groups, 0 NULL keys))
+
+never_sum: []
+
+time_column: review_answer_timestamp   # GUESSED from ['review_creation_date', 'review_answer_timestamp']
+
+# Relationships live in aid/data/joins.yaml — one entry per PAIR of
+# tables, so the same edge is never described twice from both sides.
+
+warnings:
+  - 'NEVER join this table to olist_order_items on order_id alone. PROVEN MANY-TO-MANY: `order_id` is non-unique in BOTH olist_order_items and olist_order_reviews. Joining them on it alone multiplies every measure on both sides. Aggregate one side to its own grain first.'
+  - 'NEVER join this table to olist_order_payments on order_id alone. PROVEN MANY-TO-MANY: `order_id` is non-unique in BOTH olist_order_payments and olist_order_reviews. Joining them on it alone multiplies every measure on both sides. Aggregate one side to its own grain first.'
+  - 'PROVEN over half NULL: [''review_comment_title'', ''review_comment_message'']. Filters and joins on these silently drop most rows.'

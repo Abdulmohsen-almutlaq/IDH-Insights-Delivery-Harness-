@@ -1,0 +1,15 @@
+# Everything here would otherwise be shipped to the daemon on every build.
+# node_modules alone is ~200MB and is rebuilt from the lockfile anyway.
+node_modules
+dist
+.vite
+
+*.log
+vite.log
+.DS_Store
+.env
+.env.*
+
+# Never bake a Dockerfile's own context into the image.
+Dockerfile
+.dockerignore
