@@ -48,6 +48,10 @@ semantics_app = typer.Typer(no_args_is_help=True,
                             help="Table semantics: review and promote drafts.")
 app.add_typer(semantics_app, name="semantics")
 
+secrets_app = typer.Typer(no_args_is_help=True,
+                          help="Connection profiles, credentials encrypted at rest.")
+app.add_typer(secrets_app, name="secrets")
+
 console = Console()
 err = Console(stderr=True, style="bold red")
 
@@ -942,6 +946,188 @@ def db_scratch(clean: bool = typer.Option(False, "--clean", help="Drop leftover 
         sql = "DROP SCHEMA aid_scratch CASCADE; CREATE SCHEMA aid_scratch AUTHORIZATION aid_reader;"
     raise typer.Exit(subprocess.run(
         ["docker", "exec", "aid-postgres", "psql", "-U", "aid_admin", "-d", "aid", "-c", sql]).returncode)
+
+
+# --------------------------------------------------------------------------
+# secrets — connection profiles
+# --------------------------------------------------------------------------
+
+
+@secrets_app.command("init")
+def secrets_init(
+    keyring_store: bool = typer.Option(True, "--keyring/--print",
+                                       help="Store in the OS keyring, or print it."),
+) -> None:
+    """Generate an encryption key.
+
+    The key must not live beside the profiles it protects: anyone who can read
+    one could then read the other, which is the only thing this defends against.
+    So it goes to the OS keyring, or to your secret manager via the printed
+    value — never to a file in this repo.
+    """
+    from aid.secrets import KEY_ENV, KEYRING_SERVICE, KEYRING_USER, generate_key
+
+    key = generate_key()
+    if keyring_store:
+        try:
+            import keyring
+
+            keyring.set_password(KEYRING_SERVICE, KEYRING_USER, key)
+            console.print(f"[green]key stored[/] in the OS keyring "
+                          f"({KEYRING_SERVICE}/{KEYRING_USER}).")
+            console.print(f"[dim]On a server, export it instead:[/] {KEY_ENV}=...")
+            return
+        except Exception as exc:                   # noqa: BLE001
+            err.print(f"[yellow]keyring unavailable[/] ({type(exc).__name__}); "
+                      f"printing instead.")
+
+    console.print(f"{KEY_ENV}={key}")
+    console.print("\n[dim]Put this in your secret manager or environment. "
+                  "It is not stored anywhere by this command.[/]")
+
+
+@secrets_app.command("add")
+def secrets_add(
+    profile_id: str = typer.Argument(..., help="Short name, e.g. acme-prod."),
+    dsn: str = typer.Option(..., prompt="DSN (input hidden)", hide_input=True,
+                            help="postgresql://user:password@host:port/db"),
+    label: str = typer.Option("", "--label", help="Human-readable description."),
+    readonly: bool = typer.Option(False, "--readonly",
+                                  help="The database will not grant CREATE."),
+    overwrite: bool = typer.Option(False, "--overwrite"),
+) -> None:
+    """Store a connection, credential encrypted.
+
+    The DSN is prompted with the input hidden rather than taken as a bare
+    argument, so the password does not land in shell history or in the process
+    list of a shared machine.
+    """
+    from aid.secrets import ProfileStore, SecretsError
+
+    try:
+        profile = ProfileStore().add(profile_id, dsn, label=label,
+                                     readonly=readonly, overwrite=overwrite)
+    except SecretsError as exc:
+        err.print(f"[red]{exc}[/]"); raise typer.Exit(1)
+
+    console.print(f"[green]stored[/] {profile.id} -> {profile.redacted()}")
+    console.print(f"[dim]use it with[/] AID_PROFILE={profile.id} [dim]or[/] "
+                  f"aid run <watch> --profile {profile.id}")
+
+
+@secrets_app.command("list")
+def secrets_list() -> None:
+    """Stored profiles. Passwords are never shown."""
+    from aid.secrets import ProfileStore, SecretsError, active_profile_id
+
+    try:
+        profiles = ProfileStore().load()
+    except SecretsError as exc:
+        err.print(f"[red]{exc}[/]"); raise typer.Exit(1)
+
+    if not profiles:
+        console.print("no profiles. Add one with `aid secrets add <id>`.")
+        return
+
+    active = active_profile_id()
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("id"); table.add_column("connection", overflow="fold")
+    table.add_column("mode"); table.add_column("at rest")
+    for profile in profiles.values():
+        marker = " [green]*[/]" if profile.id == active else ""
+        table.add_row(
+            profile.id + marker,
+            profile.redacted(),
+            "read-only" if profile.readonly else "scratch-write",
+            "[green]encrypted[/]" if profile.encrypted else "[red]PLAINTEXT[/]",
+        )
+    console.print(table)
+    if active:
+        console.print(f"[dim]* AID_PROFILE={active}[/]")
+
+
+@secrets_app.command("remove")
+def secrets_remove(profile_id: str = typer.Argument(...)) -> None:
+    """Forget a profile. The database is untouched."""
+    from aid.secrets import ProfileStore
+
+    if ProfileStore().remove(profile_id):
+        console.print(f"[green]removed[/] {profile_id}")
+    else:
+        err.print(f"no profile {profile_id!r}"); raise typer.Exit(1)
+
+
+@secrets_app.command("check")
+def secrets_check(profile_id: Optional[str] = typer.Argument(None)) -> None:
+    """Decrypt and connect, without running anything.
+
+    Separates the two ways this fails — a key that cannot decrypt, and a
+    database that will not answer — because they have nothing to do with each
+    other and the fixes are unrelated.
+    """
+    from aid.secrets import ProfileStore, SecretsError, resolve_dsn
+
+    try:
+        dsn, readonly = resolve_dsn(profile_id)
+    except SecretsError as exc:
+        err.print(f"[red]decrypt failed:[/] {exc}"); raise typer.Exit(1)
+    console.print("[green]ok[/] credential decrypted")
+
+    try:
+        import psycopg
+
+        from aid.db.postgres import harden_dsn
+
+        with psycopg.connect(harden_dsn(dsn)) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT current_user, current_database()")
+                user, database = cur.fetchone()
+                cur.execute("SHOW statement_timeout")
+                timeout = cur.fetchone()[0]
+    except Exception as exc:                       # noqa: BLE001
+        err.print(f"[red]connect failed:[/] {type(exc).__name__}: {exc}")
+        raise typer.Exit(1)
+
+    console.print(f"[green]ok[/] connected as {user} to {database}")
+    console.print(f"      statement_timeout={timeout}, "
+                  f"mode={'read-only' if readonly else 'scratch-write'}")
+
+
+@secrets_app.command("rotate")
+def secrets_rotate(
+    apply: bool = typer.Option(False, "--apply", help="Actually re-encrypt."),
+) -> None:
+    """Re-encrypt every credential under a new key.
+
+    Prints the new key; nothing is written without `--apply`. Store the new key
+    before applying — once rotated, the old one decrypts nothing.
+    """
+    from aid.secrets import KEY_ENV, ProfileStore, SecretsError, generate_key, load_key
+
+    store = ProfileStore()
+    try:
+        old = load_key()
+        profiles = store.load()
+    except SecretsError as exc:
+        err.print(f"[red]{exc}[/]"); raise typer.Exit(1)
+
+    if not profiles:
+        console.print("no profiles to rotate."); return
+
+    new = generate_key()
+    console.print(f"{KEY_ENV}={new}\n")
+    if not apply:
+        console.print(f"[dim]{len(profiles)} profile(s) would be re-encrypted. "
+                      f"Save the key above, then re-run with[/] --apply")
+        return
+
+    try:
+        count = store.rotate(old, new)
+    except SecretsError as exc:
+        err.print(f"[red]rotation failed, nothing changed:[/] {exc}")
+        raise typer.Exit(1)
+    console.print(f"[green]re-encrypted[/] {count} profile(s). "
+                  f"Set {KEY_ENV} to the key above before the next run.")
 
 
 if __name__ == "__main__":

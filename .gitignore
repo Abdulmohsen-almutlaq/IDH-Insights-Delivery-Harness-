@@ -23,3 +23,7 @@ web/node_modules/
 web/dist/
 web/.vite/
 node_modules/
+
+# Connection profiles. The credential inside is encrypted, but the file is
+# per-machine config and the key that opens it is not in this repo.
+profiles.json
