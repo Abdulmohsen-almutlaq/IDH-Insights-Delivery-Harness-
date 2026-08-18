@@ -109,7 +109,28 @@ class Deps:
     run_dir: Path
 
     def extract_path(self) -> Path:
-        return self.run_dir / "extract.parquet"
+        """Where this run's extract is. Raises if it expired under retention.
+
+        A purged run and a broken run look identical from a missing file, and
+        the second sends whoever finds it hunting for a bug that is not there.
+        The tombstone left by the sweep is what tells them apart, so it is read
+        here — at the one place every node goes through — rather than in each
+        of the five callers.
+        """
+        path = self.run_dir / "extract.parquet"
+        if not path.exists():
+            from aid.retention import purge_status
+
+            purged = purge_status(self.run_dir)
+            if purged:
+                raise FileNotFoundError(
+                    f"{self.run_dir.name}: the extract was deleted on "
+                    f"{purged.get('purged_at')} under {purged.get('policy')}. "
+                    f"The manifest, scripts and brief are intact, so the run is "
+                    f"still auditable — but it can no longer be replayed against "
+                    f"the original bytes. Re-run the watch to extract again."
+                )
+        return path
 
     def scripts_dir(self) -> Path:
         d = self.run_dir / "scripts"

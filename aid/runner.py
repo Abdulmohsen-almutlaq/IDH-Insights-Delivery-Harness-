@@ -87,6 +87,26 @@ def build_deps(watch: Watch, run_id: str, llm: Any = None,
     return deps, logger
 
 
+def _purge_expired_extracts(echo: bool = True) -> None:
+    """Expire old extracts. Never allowed to stop a run.
+
+    Housekeeping failing — a locked file, a read-only mount — is not a reason
+    to refuse the analysis someone asked for. It is reported and stepped over.
+    """
+    try:
+        from aid.retention import purge_extracts
+
+        report = purge_extracts(RUNS_DIR)
+        if report.purged and echo:
+            print(f"retention: {report.summary()}")
+        for run, error in report.failed:
+            if echo:
+                print(f"retention: could not purge {run}: {error}")
+    except Exception as exc:                      # noqa: BLE001
+        if echo:
+            print(f"retention: skipped ({type(exc).__name__}: {exc})")
+
+
 def run_watch(watch_id: str, llm: Any = None, run_id: str | None = None,
               echo: bool = True,
               on_node: Callable[[str], None] | None = None) -> dict[str, Any]:
@@ -98,6 +118,14 @@ def run_watch(watch_id: str, llm: Any = None, run_id: str | None = None,
     cannot fail the run.
     """
     watch = load_watch(watch_id)
+
+    # Retention runs here rather than on a timer. A sweep that needs a daemon is
+    # a sweep that is not running on most installs, and this is the one moment
+    # the process is already awake, already touching runs/, and about to add
+    # another extract to the pile. Expiring the old ones first keeps the policy
+    # true without anything having to be scheduled.
+    _purge_expired_extracts(echo=echo)
+
     run_id = run_id or new_run_id(watch)
     # `echo` covers the logger too. A caller that asked for no output meant all
     # of it — the HTTP job runner has nowhere useful to print, and its progress

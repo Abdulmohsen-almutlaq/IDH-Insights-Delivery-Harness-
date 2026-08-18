@@ -322,6 +322,52 @@ def runs(limit: int = typer.Option(10, "-n", help="How many to show.")) -> None:
 
 
 @app.command()
+def purge(
+    days: Optional[int] = typer.Option(None, "--days",
+                                       help="Override AID_EXTRACT_TTL_DAYS for this sweep."),
+    apply: bool = typer.Option(False, "--apply",
+                               help="Actually delete. Without this it only reports."),
+) -> None:
+    """Delete extracts past the retention window. Keeps the audit trail.
+
+    `extract.parquet` is the only company data a run leaves on disk. The
+    manifest, the scripts and the brief stay, so every figure a brief cites is
+    still checkable — what is given up is byte-identical replay.
+
+    Reports by default and deletes only with `--apply`, because the cost of
+    running it by accident is unrecoverable and the cost of running it twice by
+    hand is nothing.
+    """
+    from aid.retention import purge_extracts, ttl_days
+
+    keep = ttl_days() if days is None else days
+    if keep == 0:
+        console.print("[yellow]retention disabled[/] (AID_EXTRACT_TTL_DAYS=0) — "
+                      "extracts are kept forever.")
+        return
+
+    report = purge_extracts(RUNS_DIR, days=keep, dry_run=not apply)
+    if not report.purged and not report.failed:
+        console.print(f"nothing older than {keep} day(s). "
+                      f"{report.kept} extract(s) within the window.")
+        return
+
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("run id"); table.add_column("age", justify="right")
+    table.add_column("size", justify="right"); table.add_column("dated by")
+    for item in report.purged:
+        table.add_row(item.run_id, f"{item.age_days:.0f}d",
+                      f"{item.bytes_held / (1024 * 1024):,.1f} MB", item.dated_by)
+    console.print(table)
+    console.print(report.summary())
+
+    for run_id, error in report.failed:
+        err.print(f"[red]failed[/] {run_id}: {error}")
+    if not apply:
+        console.print("\n[dim]nothing was deleted — re-run with[/] --apply")
+
+
+@app.command()
 def show(run_id: Optional[str] = typer.Argument(None, help="Defaults to the latest run.")) -> None:
     """Print a run's brief."""
     d = _resolve_run(run_id)
