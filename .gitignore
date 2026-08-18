@@ -27,3 +27,6 @@ node_modules/
 # Connection profiles. The credential inside is encrypted, but the file is
 # per-machine config and the key that opens it is not in this repo.
 profiles.json
+
+# Per-profile data: runs, watches, semantics and catalogs per customer.
+workspaces/

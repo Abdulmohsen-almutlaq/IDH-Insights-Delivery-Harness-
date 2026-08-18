@@ -31,8 +31,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from aid import workspace
+
 REPO = Path(__file__).resolve().parent.parent
-RUNS_DIR = REPO / "runs"
+RUNS_DIR = workspace.runs_dir()
 
 EXTRACT_NAME = "extract.parquet"
 

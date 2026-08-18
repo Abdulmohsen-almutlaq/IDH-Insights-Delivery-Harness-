@@ -49,10 +49,12 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from aid import workspace
+
 REPO = Path(__file__).resolve().parent.parent
-RUNS_DIR = REPO / "runs"
-WATCH_DIR = REPO / "watches"
-SEMANTICS_DIR = REPO / "aid" / "data" / "semantics"
+RUNS_DIR = workspace.runs_dir()
+WATCH_DIR = workspace.watches_dir()
+SEMANTICS_DIR = workspace.semantics_dir()
 
 app = FastAPI(
     title="AI Data Investigation Platform", version="0.1.0",

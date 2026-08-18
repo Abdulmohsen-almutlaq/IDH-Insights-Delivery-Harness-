@@ -26,9 +26,11 @@ from aid.observability import ContextLogger
 from aid.ports import Deps
 from aid.sandbox import DEFAULT_IMAGE, DockerSandbox, docker_available, image_exists
 
+from aid import workspace
+
 REPO = Path(__file__).resolve().parent.parent
-WATCH_DIR = REPO / "watches"
-RUNS_DIR = REPO / "runs"
+WATCH_DIR = workspace.watches_dir()
+RUNS_DIR = workspace.runs_dir()
 
 
 def watch_files() -> list[Path]:

@@ -27,8 +27,10 @@ from typing import Any, Iterable
 import psycopg
 from psycopg import sql
 
+from aid import workspace
+
 REPO = Path(__file__).resolve().parent.parent
-CATALOG_PATH = REPO / "catalog" / "schema.json"
+CATALOG_PATH = workspace.catalog_path()
 
 # Above this many rows, exact count(DISTINCT) stops being free. Past it we
 # profile a sample and label the result SAMPLED — never PROVEN.

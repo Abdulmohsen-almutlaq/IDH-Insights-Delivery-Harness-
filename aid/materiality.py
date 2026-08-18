@@ -34,7 +34,12 @@ from typing import Any, Literal
 
 from aid.contracts import Watch
 
-RUNS_DIR = Path("runs")
+from aid import workspace
+
+# Resolved centrally: this module used to declare `Path("runs")`, relative to
+# the working directory, so every caller running from anywhere but the repo
+# root silently found no previous extract and recommended nothing.
+RUNS_DIR = workspace.runs_dir()
 
 # Where the recommendation sits in the group distribution. Low enough that most
 # groups stay in scope, high enough to drop the long tail of tiny ones that

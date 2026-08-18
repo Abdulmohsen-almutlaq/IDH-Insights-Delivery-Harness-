@@ -12,6 +12,7 @@ actually exist, so this tool reads correctly on any project.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -26,10 +27,12 @@ from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
 
+from aid import workspace
+
 REPO = Path(__file__).resolve().parent.parent
-WATCH_DIR = REPO / "watches"
-RUNS_DIR = REPO / "runs"
-SEMANTICS_DIR = REPO / "aid" / "data" / "semantics"
+WATCH_DIR = workspace.watches_dir()
+RUNS_DIR = workspace.runs_dir()
+SEMANTICS_DIR = workspace.semantics_dir()
 
 app = typer.Typer(add_completion=False, no_args_is_help=True,
                   help="Autonomous data-analyst harness. The model never computes the numbers.")
@@ -54,6 +57,35 @@ app.add_typer(secrets_app, name="secrets")
 
 console = Console()
 err = Console(stderr=True, style="bold red")
+
+
+@app.callback()
+def _main(
+    profile: Optional[str] = typer.Option(
+        None, "--profile", "-p", envvar="AID_PROFILE",
+        help="Scope every path to this connection profile's workspace."),
+) -> None:
+    """Runs before any command, which is the only place this can work.
+
+    The path constants above are bound at import, and every `aid.*` module that
+    holds one is imported lazily inside the command bodies below — so setting
+    the environment here reaches all of them, and rebinding the three local ones
+    covers this module. A profile scopes a whole process; `AID_PROFILE=acme aid
+    run ...` is the same thing without the flag.
+    """
+    global WATCH_DIR, RUNS_DIR, SEMANTICS_DIR
+
+    if profile:
+        try:
+            workspace.validate_profile_id(profile)
+        except workspace.WorkspaceError as exc:
+            err.print(f"[red]{exc}[/]"); raise typer.Exit(2)
+        os.environ["AID_PROFILE"] = profile
+        workspace.ensure(profile)
+
+    WATCH_DIR = workspace.watches_dir()
+    RUNS_DIR = workspace.runs_dir()
+    SEMANTICS_DIR = workspace.semantics_dir()
 
 OK, BAD, WARN = "[green]OK[/]", "[red]FAIL[/]", "[yellow]WARN[/]"
 
@@ -1132,3 +1164,54 @@ def secrets_rotate(
 
 if __name__ == "__main__":
     app()
+
+
+@app.command()
+def workspaces() -> None:
+    """Data directories, one per profile.
+
+    A workspace holds runs, watches, semantics and a catalog. It separates data
+    so each customer's watches and extracts can be backed up, moved or deleted
+    as one unit — it does not isolate them from each other. Anything that can
+    read one can read the next; that needs auth, which does not exist yet.
+    """
+    from aid.secrets import ProfileStore, SecretsError
+
+    try:
+        profiles = set(ProfileStore().load())
+    except SecretsError:
+        profiles = set()
+
+    on_disk = workspace.list_workspaces()
+    active = workspace.active_profile()
+
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("profile"); table.add_column("runs", justify="right")
+    table.add_column("watches", justify="right"); table.add_column("catalog")
+    table.add_column("credential")
+
+    def row(name: str | None) -> None:
+        paths = workspace.all_paths(name)
+        runs = len([d for d in paths["runs"].glob("*") if d.is_dir()]) \
+            if paths["runs"].is_dir() else 0
+        watches = len([f for f in paths["watches"].glob("*.yaml")
+                       if not f.name.startswith("_")]) if paths["watches"].is_dir() else 0
+        label = name or "(default)"
+        if name is not None and name == active:
+            label += " [green]*[/]"
+        table.add_row(
+            label, str(runs), str(watches),
+            "[green]built[/]" if paths["catalog"].is_file() else "[dim]none[/]",
+            "[green]stored[/]" if name in profiles else
+            ("[dim]env var[/]" if name is None else "[yellow]missing[/]"),
+        )
+
+    row(None)
+    for name in sorted(profiles | set(on_disk)):
+        row(name)
+    console.print(table)
+
+    orphans = sorted(profiles - set(on_disk))
+    if orphans:
+        console.print(f"[dim]no data yet: {', '.join(orphans)} "
+                      f"— created on first use[/]")

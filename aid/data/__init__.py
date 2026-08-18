@@ -20,8 +20,10 @@ They also differ in what makes them trustworthy, which is the deeper reason:
 from pathlib import Path
 from typing import Any
 
+from aid import workspace
+
 DATA_DIR = Path(__file__).parent
-SEMANTICS_DIR = DATA_DIR / "semantics"
+SEMANTICS_DIR = workspace.semantics_dir()
 OVERVIEW_PATH = DATA_DIR / "overview.yaml"
 JOINS_PATH = DATA_DIR / "joins.yaml"
 
