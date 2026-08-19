@@ -51,6 +51,67 @@ services:
       - -c
       - track_io_timing=on
 
+  # The API the web UI talks to. Without it the SPA loads and every /api call
+  # 502s — which looks like a broken UI and is not.
+  api:
+    build:
+      context: .
+      dockerfile: docker/api/Dockerfile
+    image: aid-api:1
+    container_name: aid-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      # Loopback only. This API has no authentication; the UI reaches it
+      # through nginx on the compose network, not through this port.
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    environment:
+      # `postgres` is the service name on the compose network, and 5432 is the
+      # container-internal port — the 55432 host mapping is not involved here.
+      AID_DB_DSN: ${AID_DB_DSN_INTERNAL:-postgresql://aid_reader:aid_reader_dev_only@postgres:5432/aid}
+      AID_DB_SCHEMA: ${AID_DB_SCHEMA:-public}
+      # The bundled dev Postgres serves no certificate, and `postgres` is not a
+      # loopback host — so the client would correctly demand TLS and fail. This
+      # says "that traffic stays on the compose bridge and I meant it". Pointing
+      # AID_DB_DSN at a real warehouse means removing this line, not editing it.
+      AID_DB_SSLMODE: ${AID_DB_SSLMODE:-disable}
+      # Runs are dispatched to the executor over HTTP, so this container needs
+      # no Docker socket of its own.
+      AID_SANDBOX_URL: ${AID_SANDBOX_URL_INTERNAL:-http://sandbox:8091}
+      AID_SANDBOX_TOKEN: ${AID_SANDBOX_TOKEN:-}
+      # Off by default. On, the UI's buttons can spend model credits, so it is
+      # a deliberate choice and not a default.
+      AID_ENABLE_AUTHORING: ${AID_ENABLE_AUTHORING:-}
+      AID_LLM_PROVIDER: ${AID_LLM_PROVIDER:-}
+      AID_LLM_MODEL: ${AID_LLM_MODEL:-}
+      AID_LLM_API_KEY: ${AID_LLM_API_KEY:-}
+      AID_LLM_BASE_URL: ${AID_LLM_BASE_URL:-}
+      # The whole AID_LLM_* set, not a subset. DeepSeek's thinking mode spends
+      # the output budget too, so a default of 4096 is exhausted by thinking and
+      # the content comes back EMPTY — which surfaces as "model returned empty
+      # content" and looks like a broken key rather than a budget.
+      AID_LLM_MAX_TOKENS: ${AID_LLM_MAX_TOKENS:-}
+      AID_LLM_THINKING: ${AID_LLM_THINKING:-}
+      AID_LLM_REASONING_EFFORT: ${AID_LLM_REASONING_EFFORT:-}
+      AID_LLM_STRUCTURED_MODE: ${AID_LLM_STRUCTURED_MODE:-}
+      # Without this, a key typed into the Setup page cannot be encrypted and
+      # the form says so rather than writing it in the clear. `aid secrets init`
+      # generates one.
+      AID_SECRET_KEY: ${AID_SECRET_KEY:-}
+      AID_EXTRACT_TTL_DAYS: ${AID_EXTRACT_TTL_DAYS:-7}
+    volumes:
+      # The same four directories the CLI uses, so `aid run` on the host and a
+      # run started from the browser are looking at one set of files.
+      - ./runs:/app/runs
+      - ./watches:/app/watches
+      - ./catalog:/app/catalog
+      - ./aid/data/semantics:/app/aid/data/semantics
+      # The model connection saved from the Setup page. The API key inside is
+      # encrypted; the file still persists across a redeploy.
+      - ./llm.json:/app/llm.json
+
   web:
     build:
       context: ./web
@@ -60,11 +121,12 @@ services:
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-8080}:8080"
+    depends_on:
+      - api
     environment:
-      # The read-only API. Runs on the host by default:
-      #   uvicorn aid.api:app --host 127.0.0.1
-      # Point this at a service name instead once the API is containerised.
-      AID_API_UPSTREAM: ${AID_API_UPSTREAM:-host.docker.internal:8000}
+      # The API service on the compose network. Override to
+      # host.docker.internal:8000 to develop against a uvicorn on your host.
+      AID_API_UPSTREAM: ${AID_API_UPSTREAM:-api:8000}
     extra_hosts:
       # Linux does not resolve host.docker.internal by default; Docker Desktop
       # does. Declaring it makes the same compose file work on both.
@@ -73,6 +135,49 @@ services:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  # The sandbox executor. Gives you a URL to paste into AID_SANDBOX_URL:
+  #
+  #     AID_SANDBOX_URL=http://localhost:8091
+  #
+  # It does not run model-written code itself — it spawns a real aid-sandbox:1
+  # container per session, with no network and a read-only root. That is why it
+  # mounts the Docker socket, and why the port must stay private: anything that
+  # can reach it can start containers on this host. Set AID_SANDBOX_TOKEN.
+  #
+  # Optional. Leave it out and analysis runs in local Docker as before.
+  sandbox:
+    build:
+      context: .
+      dockerfile: docker/executor/Dockerfile
+    image: aid-executor:1
+    container_name: aid-sandbox-executor
+    restart: unless-stopped
+    ports:
+      # Bound to loopback deliberately. Change to "0.0.0.0:8091" only once a
+      # token is set and you meant to expose it.
+      - "127.0.0.1:${SANDBOX_PORT:-8091}:8091"
+    environment:
+      AID_SANDBOX_TOKEN: ${AID_SANDBOX_TOKEN:-}
+      # The two ends of the session mount below. `docker run -v` is resolved by
+      # the HOST daemon, so a path that is real inside this container means
+      # nothing to it — without this pair the sandbox mounts come up empty and
+      # every script fails to open its own file.
+      AID_SANDBOX_CONTAINER_ROOT: /var/lib/aid-exec
+      AID_SANDBOX_HOST_ROOT: ${AID_EXEC_DIR:-/var/lib/aid-exec}
+    volumes:
+      # The scheduler needs the host daemon to start sandbox containers.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Session scratch, visible at a path both sides agree on. On Windows and
+      # macOS set AID_EXEC_DIR to a directory Docker Desktop is allowed to
+      # share, e.g. AID_EXEC_DIR=C:/Users/you/aid-exec
+      - ${AID_EXEC_DIR:-/var/lib/aid-exec}:/var/lib/aid-exec
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8091/v1/health"]
+      interval: 30s
+      timeout: 5s
       retries: 3
       start_period: 5s
 

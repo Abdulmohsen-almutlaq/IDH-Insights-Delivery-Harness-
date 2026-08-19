@@ -57,8 +57,18 @@ class RunState(TypedDict, total=False):
     # compares the two.
     control_totals_expected: dict[str, float]
 
-    # --- step 8-9: analysis ------------------------------------------------
-    shape_summary: str | None
+    # --- step 8-10: the three exploratory stages ---------------------------
+    # One summary per stage, each written by the agent that ran it and read by
+    # every stage after. Prose rather than structure on purpose: these are
+    # caveats and judgements passed between analysts, and forcing them into a
+    # schema would drop exactly the hedges that make them useful.
+    univariate_summary: str | None
+    relational_summary: str | None
+
+    # Stages the preconditions ruled out, with the reason. A stage that was
+    # skipped and a stage that found nothing are not the same thing, and the
+    # brief has to be able to tell a reader which happened.
+    skipped_stages: Annotated[list[str], operator.add]
     # True when the hypothesis agent ran out of iterations without concluding.
     # Distinct from "nothing notable" — one is an answer, the other is a
     # truncated run wearing an answer's clothes.
@@ -66,9 +76,17 @@ class RunState(TypedDict, total=False):
     scripts: Annotated[list[ScriptRecord], operator.add]
     observations: Annotated[list[str], operator.add]
 
-    # --- step 10-11: verification and output -------------------------------
+    # --- step 11-12: adjudication, verification and output -----------------
     invariants: Annotated[list[InvariantResult], operator.add]
     findings: Annotated[list[Finding], operator.add]
+
+    # The judge's verdict, keyed by index into `findings`. Kept beside the
+    # findings rather than applied to them: a discarded finding still happened,
+    # still cost scripts, and still belongs in the audit trail. Deleting it
+    # would leave a run whose brief cannot be reconciled with its own history.
+    discarded_findings: dict[int, str]
+    finding_order: list[int]
+
     brief: str | None
 
     # --- control -----------------------------------------------------------
@@ -107,7 +125,11 @@ def new_run_state(run_id: str, watch: Watch) -> RunState:
         semantics=None,
         profile={},
         control_totals_expected={},
-        shape_summary=None,
+        univariate_summary=None,
+        relational_summary=None,
+        skipped_stages=[],
+        discarded_findings={},
+        finding_order=[],
         budget_exhausted=False,
         scripts=[],
         observations=[],

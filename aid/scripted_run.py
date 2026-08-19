@@ -160,7 +160,12 @@ def _finding_from(result: dict) -> dict:
 
 
 _olist_scripted_llm = ScriptedLlm(
-    responses={"ExtractPlan": EXTRACT_PLAN, "SemanticsContract": SEMANTICS},
+    # `Judgement` is empty on purpose: the fixture emits one finding, and a
+    # reviewer that discarded it would leave the demo with an empty brief and
+    # nothing to look at. Discarding nothing is also the honest scripted
+    # answer — no human wrote a reason to throw this finding out.
+    responses={"ExtractPlan": EXTRACT_PLAN, "SemanticsContract": SEMANTICS,
+               "Judgement": {"discarded": [], "ranking": [0]}},
     loop_scripts={
         "shape": [
             {"tool": "run_cell",
@@ -171,6 +176,16 @@ _olist_scripted_llm = ScriptedLlm(
                       "its own. The first and last months in the window are thin relative to the "
                       "middle, so period-over-period comparisons should use complete months only. "
                       "No duplicate state-month keys, so the declared grain holds.")},
+        ],
+        # Stage 2. Short by design — the fixture's extract has two measures so
+        # the stage is not skipped, and a demo that silently skipped it would
+        # be showing a pipeline it does not have.
+        "relational": [
+            {"text": ("Revenue and orders move together almost exactly (Spearman 0.97), "
+                      "so they are near-duplicates at this grain and reporting both as "
+                      "separate findings would double-count one movement. The "
+                      "relationship holds inside every state large enough to test, so it "
+                      "is not a segment-mix artifact.")},
         ],
         "emit_finding": [
             {"tool": "run_cell",

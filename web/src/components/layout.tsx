@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from "react-router-dom"
-import { Database, Eye, FileText, Moon, Pencil, ShieldCheck, Sun } from "lucide-react"
+import { Database, Eye, FileText, Moon, Pencil, PlugZap, ShieldCheck, Sun } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -11,6 +11,7 @@ const NAV = [
   { to: "/watches", label: "Watches", icon: Eye, hint: "Monitored questions" },
   { to: "/tables", label: "Semantics", icon: Database, hint: "What one row means" },
   { to: "/admin", label: "Admin", icon: ShieldCheck, hint: "What needs a human" },
+  { to: "/setup", label: "Setup", icon: PlugZap, hint: "Connect a database and a sandbox" },
 ]
 
 function ThemeToggle() {
@@ -62,6 +63,27 @@ function WriteState() {
   )
 }
 
+/**
+ * How much setup is left, visible from every page.
+ *
+ * Unfinished setup is the reason most other pages are empty, and without this
+ * the connection between the two is something the operator has to work out.
+ * Silent when there is nothing outstanding — a badge that is always there stops
+ * being read.
+ */
+function SetupBadge() {
+  const { ready, remaining } = useHealth()
+  if (!ready || !remaining) return null
+  return (
+    <span
+      className="ml-0.5 rounded-full bg-amber-500/15 px-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-400"
+      title={`${remaining} setup step${remaining === 1 ? "" : "s"} outstanding`}
+    >
+      {remaining}
+    </span>
+  )
+}
+
 export function Layout() {
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -75,10 +97,11 @@ export function Layout() {
           </div>
 
           <nav className="flex items-center gap-1">
-            {NAV.map(({ to, label, icon: Icon }) => (
+            {NAV.map(({ to, label, icon: Icon, hint }) => (
               <NavLink
                 key={to}
                 to={to}
+                title={hint}
                 className={({ isActive }) =>
                   cn(
                     "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors",
@@ -90,6 +113,7 @@ export function Layout() {
               >
                 <Icon className="size-4" aria-hidden />
                 {label}
+                {to === "/setup" ? <SetupBadge /> : null}
               </NavLink>
             ))}
           </nav>

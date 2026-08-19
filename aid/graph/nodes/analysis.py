@@ -28,11 +28,12 @@ from typing import Any, Callable
 
 from langchain_core.runnables import RunnableConfig
 
-from aid.contracts import ColumnStat, Finding, InvariantResult, ScriptRecord
+from aid.contracts import ColumnStat, Finding, InvariantResult, Judgement, ScriptRecord
 from aid.graph.state import RunState
 from aid.notebook import NOTEBOOK_FILENAME, Notebook, marker_prefix, new_nonce
 from aid.ports import Deps, deps_from, set_log_node
 from aid.prompts import get_prompt, result_marker
+from aid.skills import Skill, get_skill, requirement_context
 
 # Scripts communicate machine-checkable results by printing this marker. The
 # invariants read it; prose in stdout is for the agent, this line is for us.
@@ -146,21 +147,42 @@ def parse_result_block(stdout: str) -> dict[str, Any] | None:
         return None
 
 
-def check_invariants(state: RunState, script: ScriptRecord) -> list[InvariantResult]:
+# Which checks apply to which agent. Scoping these is not tidiness — it decides
+# what an agent reads as failure, and `next_actions` tells it to fix whatever
+# failed. An agent asked for a skew statistic that is failed for omitting a
+# revenue total will go and compute the revenue total, which is not its job and
+# spends a turn it needed. So: the checks every cell must pass live in
+# EXPLORATORY, and the ones that only mean something for a cell answering the
+# watch question are added on top for the answering agent alone.
+EXPLORATORY_CHECKS = frozenset({
+    "execution", "result_block", "row_count_sanity", "duplicate_keys",
+})
+ANSWERING_CHECKS = EXPLORATORY_CHECKS | {"control_total", "date_coverage"}
+
+
+def check_invariants(state: RunState, script: ScriptRecord,
+                     scope: frozenset[str] = ANSWERING_CHECKS) -> list[InvariantResult]:
     """Execution success is not analysis correctness. A wrong join grain
     double-counts revenue and exits 0, so exit code proves nothing here.
+
+    `scope` narrows which checks run; it defaults to all of them, so a caller
+    that does not think about scope gets the strictest behaviour rather than
+    the most permissive. Narrowing never weakens delivery: `brief` still
+    refuses to ship anything until a control total has reconciled at least
+    once somewhere in the run.
 
     Attribution is stamped here rather than at each construction site: the
     checks return from a dozen places and one that forgot would produce a
     result nobody could trace back to the script that failed it.
     """
-    results = _check_invariants(state, script)
+    results = _check_invariants(state, script, scope)
     for result in results:
         result.script_id = script.script_id
     return results
 
 
-def _check_invariants(state: RunState, script: ScriptRecord) -> list[InvariantResult]:
+def _check_invariants(state: RunState, script: ScriptRecord,
+                      scope: frozenset[str]) -> list[InvariantResult]:
     results: list[InvariantResult] = []
 
     if not script.ok:
@@ -169,10 +191,15 @@ def _check_invariants(state: RunState, script: ScriptRecord) -> list[InvariantRe
 
     payload = parse_result_block(script.stdout)
     if payload is None:
+        # The demanded keys follow the scope. Telling an exploratory cell to
+        # print `totals` would be asking for the very number its scope says it
+        # is not answerable for.
+        keys = ("rows, totals, date_min, date_max" if "control_total" in scope
+                else "rows (and duplicate_keys where a grain is claimed)")
         return [InvariantResult(
             name="result_block", passed=False,
             detail=f"script printed no '{RESULT_MARKER} {{...}}' line, so its output cannot be "
-                   f"checked. Print one with keys: rows, totals, date_min, date_max.")]
+                   f"checked. Print one with keys: {keys}.")]
 
     manifest = state.get("manifest")
     semantics = state.get("semantics")
@@ -180,7 +207,7 @@ def _check_invariants(state: RunState, script: ScriptRecord) -> list[InvariantRe
 
     # 1. Row-count sanity — a result larger than its input is a fan-out.
     rows = payload.get("rows")
-    if isinstance(rows, int) and manifest is not None:
+    if isinstance(rows, int) and manifest is not None and "row_count_sanity" in scope:
         passed = rows <= manifest.row_count
         results.append(InvariantResult(
             name="row_count_sanity", passed=passed,
@@ -192,7 +219,7 @@ def _check_invariants(state: RunState, script: ScriptRecord) -> list[InvariantRe
     #    never gets to state both sides of its own check.
     totals = payload.get("totals") or {}
     expected_totals = state.get("control_totals_expected") or {}
-    for ct in watch.control_totals:
+    for ct in (watch.control_totals if "control_total" in scope else []):
         if ct.metric not in totals:
             results.append(InvariantResult(
                 name=f"control_total::{ct.metric}", passed=False,
@@ -223,7 +250,7 @@ def _check_invariants(state: RunState, script: ScriptRecord) -> list[InvariantRe
                    f"drift {drift:.5f} (tolerance {ct.tolerance})"))
 
     # 3. Date coverage — no silently dropped periods.
-    if semantics and semantics.time_column and manifest:
+    if "date_coverage" in scope and semantics and semantics.time_column and manifest:
         attested = {c.name: c for c in manifest.columns}
         col = attested.get(semantics.time_column)
         if col and col.min and col.max:
@@ -240,7 +267,7 @@ def _check_invariants(state: RunState, script: ScriptRecord) -> list[InvariantRe
 
     # 4. Duplicate keys on any declared output grain.
     dup = payload.get("duplicate_keys")
-    if dup is not None:
+    if dup is not None and "duplicate_keys" in scope:
         results.append(InvariantResult(
             name="duplicate_keys", passed=(int(dup) == 0),
             detail=f"{dup} duplicated keys in the result"))
@@ -296,7 +323,8 @@ class _AnalysisSession:
 
     def __init__(self, state: RunState, deps: Deps, start_index: int,
                  max_iterations: int = 0, must_emit: bool = False,
-                 section: str = ""):
+                 section: str = "", scope: frozenset[str] = ANSWERING_CHECKS):
+        self.scope = scope
         self.state = state
         self.deps = deps
         self.index = start_index
@@ -430,7 +458,7 @@ class _AnalysisSession:
             book.reject(index)
         self._persist_notebook()
 
-        checks = check_invariants(self.state, record)
+        checks = check_invariants(self.state, record, self.scope)
         self.invariants.extend(checks)
         failed = [c for c in checks if not c.passed]
 
@@ -484,11 +512,13 @@ class _AnalysisSession:
 
 def _run_agent(state: RunState, config: RunnableConfig, *, system: str, user: str,
                tools: list[dict], max_iterations: int, with_findings: bool,
-               section: str = "") -> tuple[_AnalysisSession, list[dict[str, Any]]]:
+               section: str = "",
+               scope: frozenset[str] = ANSWERING_CHECKS) -> tuple[_AnalysisSession,
+                                                                  list[dict[str, Any]]]:
     deps = deps_from(config)
     session = _AnalysisSession(state, deps, start_index=len(state.get("scripts") or []),
                                max_iterations=max_iterations, must_emit=with_findings,
-                               section=section)
+                               section=section, scope=scope)
     handlers: dict[str, Callable[..., Any]] = {"run_cell": session.run_cell}
     if with_findings:
         handlers["emit_finding"] = session.emit_finding
@@ -501,25 +531,15 @@ def _hit_budget(trail: list[dict[str, Any]]) -> bool:
     return any(t.get("budget_exhausted") for t in trail)
 
 
-def eda_shape(state: RunState, config: RunnableConfig) -> dict[str, Any]:
-    """AGENT. Bounded. Characterises the data; does not answer the question."""
-    set_log_node(config, "eda_shape")
-    prompt = get_prompt("eda_shape")
-    user = prompt.render_user(
-        semantics=state["semantics"].model_dump_json(indent=2),
-        profile=json.dumps(state.get("profile", {}), indent=2, default=str),
-    )
-    session, trail = _run_agent(state, config, system=prompt.system, user=user,
-                                tools=[RUN_CELL_TOOL],
-                                max_iterations=prompt.max_iterations,
-                                with_findings=False, section="eda_shape")
-    summary = "\n".join(str(t.get("text", "")) for t in trail if t.get("text"))
-    return {
-        "scripts": session.scripts,
-        "invariants": session.invariants,
-        "shape_summary": summary,
-        "observations": [f"eda_shape: {len(session.scripts)} scripts"],
-    }
+def _trail_text(trail: list[dict[str, Any]]) -> str:
+    """The agent's prose from its observation trail — its summary, in effect.
+
+    This is the handoff between stages, so an empty one is worth saying out
+    loud. A stage that ran and produced no text is a stage the next one will
+    silently treat as "nothing to report", which is a claim it never made.
+    """
+    text = "\n".join(str(t.get("text", "")) for t in trail if t.get("text")).strip()
+    return text or "(this stage ran but produced no written summary)"
 
 
 def _render_measure_floors(watch: Any) -> str:
@@ -546,12 +566,108 @@ def _render_measure_floors(watch: Any) -> str:
     return "\n".join(lines)
 
 
-def eda_hypothesis(state: RunState, config: RunnableConfig) -> dict[str, Any]:
-    """AGENT. Answers the watch question, or reports nothing notable."""
-    watch = state["watch"]
-    set_log_node(config, "eda_hypothesis")
-    prompt = get_prompt("eda_hypothesis")
+def _stage_skipped(skill: Skill, reason: str, **fields: Any) -> dict[str, Any]:
+    """What a stage returns when its preconditions were not met.
+
+    It still returns the summary field, carrying the reason as its text. The
+    stage after reads that field either way, and a `None` there would render as
+    "(none)" — indistinguishable from a stage that ran and found nothing to
+    say. Making the skip legible costs one string and removes a whole class of
+    misreading.
+    """
+    return {
+        "skipped_stages": [f"{skill.name}: {reason}"],
+        "observations": [f"{skill.name}: SKIPPED — {reason}"],
+        **fields,
+    }
+
+
+def eda_univariate(state: RunState, config: RunnableConfig) -> dict[str, Any]:
+    """AGENT, stage 1. Each variable on its own. Never skipped.
+
+    No preconditions: every dataset has variables, and this stage is what the
+    other two treat as ground truth. Skipping it to save five scripts would
+    make the savings elsewhere unsafe.
+    """
+    set_log_node(config, "eda_univariate")
+    skill = get_skill("univariate")
+    prompt = get_prompt("eda_univariate")
     user = prompt.render_user(
+        skill_name=skill.name,
+        method=skill.body,
+        semantics=state["semantics"].model_dump_json(indent=2),
+        profile=json.dumps(state.get("profile", {}), indent=2, default=str),
+    )
+    session, trail = _run_agent(
+        state, config, system=prompt.system, user=user, tools=[RUN_CELL_TOOL],
+        max_iterations=skill.max_iterations or prompt.max_iterations,
+        with_findings=False, section="eda_univariate", scope=EXPLORATORY_CHECKS)
+    return {
+        "scripts": session.scripts,
+        "invariants": session.invariants,
+        "univariate_summary": _trail_text(trail),
+        "observations": [f"eda_univariate: {len(session.scripts)} scripts"],
+    }
+
+
+def eda_relational(state: RunState, config: RunnableConfig) -> dict[str, Any]:
+    """AGENT, stage 2. How variables move together.
+
+    Precondition `two_measures`: with fewer than two numeric columns there is
+    nothing to correlate, and the stage would spend six scripts proving it. The
+    graph routes around it before this node is reached; the guard here is for
+    direct callers and for tests.
+    """
+    set_log_node(config, "eda_relational")
+    skill = get_skill("relational")
+    watch = state["watch"]
+
+    ok, reason = skill.satisfied_by(requirement_context(state))
+    if not ok:
+        return _stage_skipped(skill, reason, relational_summary=(
+            f"(stage not run — {reason}. No relationships were tested.)"))
+
+    prompt = get_prompt("eda_relational")
+    user = prompt.render_user(
+        skill_name=skill.name,
+        method=skill.body,
+        question=watch.question,
+        dimensions=", ".join(watch.dimensions) or "(overall)",
+        semantics=state["semantics"].model_dump_json(indent=2),
+        profile=json.dumps(state.get("profile", {}), indent=2, default=str),
+        univariate_summary=state.get("univariate_summary") or "(none)",
+    )
+    session, trail = _run_agent(
+        state, config, system=prompt.system, user=user, tools=[RUN_CELL_TOOL],
+        max_iterations=skill.max_iterations or prompt.max_iterations,
+        with_findings=False, section="eda_relational", scope=EXPLORATORY_CHECKS)
+    return {
+        "scripts": session.scripts,
+        "invariants": session.invariants,
+        "relational_summary": _trail_text(trail),
+        "observations": [f"eda_relational: {len(session.scripts)} scripts"],
+    }
+
+
+def eda_temporal(state: RunState, config: RunnableConfig) -> dict[str, Any]:
+    """AGENT, stage 3. Trend, seasonality, segments — and the answer.
+
+    The only stage with `emit_finding`, and therefore the only one held to the
+    full invariant set: its cells are the ones that have to reconcile a control
+    total and cover the date range.
+
+    Never skipped, whatever the preconditions say. A run that materialized an
+    extract and then answered nothing is not a saving, it is a failure wearing
+    an optimization's clothes — so a dataset with no time axis still comes here
+    and still answers, using the segment half of the method.
+    """
+    watch = state["watch"]
+    set_log_node(config, "eda_temporal")
+    skill = get_skill("temporal")
+    prompt = get_prompt("eda_temporal")
+    user = prompt.render_user(
+        skill_name=skill.name,
+        method=skill.body,
         question=watch.question,
         dimensions=", ".join(watch.dimensions) or "(overall)",
         min_relative_change=watch.materiality.min_relative_change,
@@ -560,12 +676,14 @@ def eda_hypothesis(state: RunState, config: RunnableConfig) -> dict[str, Any]:
         control_totals=json.dumps([c.model_dump() for c in watch.control_totals]),
         semantics=state["semantics"].model_dump_json(indent=2),
         profile=json.dumps(state.get("profile", {}), indent=2, default=str),
-        shape_summary=state.get("shape_summary") or "(none)",
+        univariate_summary=state.get("univariate_summary") or "(none)",
+        relational_summary=state.get("relational_summary") or "(none)",
     )
-    session, trail = _run_agent(state, config, system=prompt.system, user=user,
-                                tools=[RUN_CELL_TOOL, EMIT_FINDING_TOOL],
-                                max_iterations=prompt.max_iterations,
-                                with_findings=True, section="eda_hypothesis")
+    session, trail = _run_agent(
+        state, config, system=prompt.system, user=user,
+        tools=[RUN_CELL_TOOL, EMIT_FINDING_TOOL],
+        max_iterations=skill.max_iterations or prompt.max_iterations,
+        with_findings=True, section="eda_temporal", scope=ANSWERING_CHECKS)
 
     # A loop that ran out of turns without emitting is NOT a quiet run. Left
     # unrecorded it renders as "nothing notable", which is indistinguishable
@@ -578,8 +696,93 @@ def eda_hypothesis(state: RunState, config: RunnableConfig) -> dict[str, Any]:
         "errors": session.rejections,
         "budget_exhausted": exhausted,
         "observations": [
-            f"eda_hypothesis: {len(session.scripts)} scripts, "
+            f"eda_temporal: {len(session.scripts)} scripts, "
             f"{len(session.findings)} findings, {len(session.rejections)} rejected"
             + (" — BUDGET EXHAUSTED without a conclusion" if exhausted else "")
         ],
+    }
+
+
+def _render_findings_for_review(findings: list[Finding]) -> str:
+    """The findings as the reviewer sees them: indexed, one block each.
+
+    Indices are what the verdict comes back as, so they are rendered rather
+    than assumed — a reviewer counting list items itself is a reviewer that
+    will eventually miscount and discard the wrong result.
+    """
+    blocks = []
+    for i, f in enumerate(findings):
+        dims = ", ".join(f"{k}={v}" for k, v in f.dimension_values.items()) or "overall"
+        blocks.append(
+            f"[{i}] {f.claim}\n"
+            f"     metric={f.metric or '(unnamed)'} direction={f.direction} "
+            f"magnitude={f.magnitude:+.4f} absolute={f.absolute_value:,.2f}\n"
+            f"     where: {dims}\n"
+            f"     evidence: {', '.join(f.evidence_ids)}\n"
+            f"     what would change this: {f.what_would_change_this}"
+        )
+    return "\n\n".join(blocks)
+
+
+def eda_judge(state: RunState, config: RunnableConfig) -> dict[str, Any]:
+    """AGENT, stage 4. Reviews the findings. No tools, by design.
+
+    One structured call, not a tool loop — the reviewer has nothing to iterate
+    against. It cannot run code, so a loop would only let it restate itself.
+
+    Its verdict is advisory in one direction only: it can remove a finding and
+    reorder what survives. It cannot promote one, cannot amend a magnitude, and
+    cannot overrule the materiality gate, which runs after it in `brief`. The
+    deterministic checks stay deterministic; what this adds is the judgement
+    they cannot make — that a real number is explained by an artifact the
+    univariate stage already flagged.
+    """
+    set_log_node(config, "eda_judge")
+    skill = get_skill("adjudication")
+    findings = state.get("findings") or []
+    deps = deps_from(config)
+
+    ok, reason = skill.satisfied_by(requirement_context(state))
+    if not ok:
+        return _stage_skipped(skill, reason)
+
+    prompt = get_prompt("eda_judge")
+    user = prompt.render_user(
+        skill_name=skill.name,
+        method=skill.body,
+        question=state["watch"].question,
+        univariate_summary=state.get("univariate_summary") or "(none)",
+        relational_summary=state.get("relational_summary") or "(none)",
+        invariants="\n".join(i.as_observation() for i in (state.get("invariants") or []))
+                   or "(none)",
+        findings=_render_findings_for_review(findings),
+    )
+    verdict: Judgement = deps.llm.structured(
+        system=prompt.system, user=user, schema=Judgement)
+
+    # Indices come back from a model, so they are bounds-checked before they
+    # can drop a finding. An out-of-range index is discarded rather than
+    # clamped: clamping would silently retarget the discard onto a finding the
+    # reviewer never looked at.
+    valid = range(len(findings))
+    discarded = {d.index: d.reason for d in verdict.discarded if d.index in valid}
+    stray = [d.index for d in verdict.discarded if d.index not in valid]
+
+    kept = [i for i in valid if i not in discarded]
+    # The ranking only reorders what survived. Anything the reviewer omitted
+    # still ships, appended in its original order — an unranked finding is far
+    # more likely to be an oversight than a silent second discard.
+    ranked = [i for i in verdict.ranking if i in kept]
+    order = ranked + [i for i in kept if i not in ranked]
+
+    notes = [f"eda_judge: {len(discarded)} of {len(findings)} findings discarded"]
+    if stray:
+        notes.append(f"eda_judge: ignored out-of-range indices {stray}")
+    for index, why in sorted(discarded.items()):
+        notes.append(f"eda_judge: discarded [{index}] — {why}")
+
+    return {
+        "discarded_findings": discarded,
+        "finding_order": order,
+        "observations": notes,
     }

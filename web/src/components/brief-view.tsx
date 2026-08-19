@@ -40,7 +40,7 @@ export function BriefView({ markdown }: { markdown: string }) {
   const provenance = cut > 0 ? markdown.slice(cut + 5).trim() : ""
 
   return (
-    <div className="overflow-hidden rounded-lg border bg-card">
+    <div className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
       <div className="flex items-center gap-3 border-b bg-muted/30 px-4 py-2.5">
         <FileText className="size-4 text-muted-foreground" aria-hidden />
         <div className="min-w-0 flex-1">

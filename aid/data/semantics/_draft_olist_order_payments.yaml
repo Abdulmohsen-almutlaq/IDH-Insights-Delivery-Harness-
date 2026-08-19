@@ -1,0 +1,67 @@
+# GENERATED DRAFT for olist_order_payments — not loadable until promoted.
+#
+#   PROVEN   a query ran against every row. Believe it.
+#   SUSPECT  something looks wrong and nothing can prove it. Judge it.
+#   GUESSED  a model read the column name. This is what review is for.
+#
+# Resolve every review marker before `aid semantics promote olist_order_payments`.
+
+table: olist_order_payments
+description: Payments associated with orders in the Olist e-commerce dataset. Each order may be split into multiple payment rows; a row identifies one sequential payment method, installment count, and value.   # GUESSED
+grain: One row = one sequential payment for an order (order_id + payment_sequential uniquely identifies a row).
+# GUESSED[grain]: wording only — the keys below are proven
+grain_keys: [order_id, payment_sequential]
+# ^ PROVEN unique over 103,886 rows (0 duplicate key groups, 0 NULL keys)
+
+columns:
+  order_id:
+    type: text
+    additive: false
+    role: key
+    meaning: Identifier of the order; part of the composite grain.
+    # PROVEN part of the grain (PROVEN unique over 103,886 rows (0 duplicate key groups, 0 NULL keys))
+  payment_sequential:
+    type: integer
+    additive: false
+    role: key
+    meaning: Sequence number of the payment within the order (1-based); part of the composite grain.
+    # PROVEN part of the grain (PROVEN unique over 103,886 rows (0 duplicate key groups, 0 NULL keys))
+  payment_type:
+    type: text
+    additive: false
+    role: dimension
+    meaning: 'Payment method used for this payment: credit_card, boleto, voucher, debit_card, or not_defined.'
+    # PROVEN non-numeric (text) — cannot be summed
+  payment_installments:
+    type: integer
+    unit: installments
+    # GUESSED[columns.payment_installments.unit]: unknowable from the data itself
+    # TODO(review)[columns.payment_installments.additive]: cannot be proven either way — SUSPECT ordinal/categorical, not a measure: only 24 distinct values spanning 0..24. Summing a count or a code is meaningless. Judge from the column's purpose. The model proposed additive: true; that conflict is why this needs a human.
+    role: measure
+    meaning: Number of installments for the payment; 0 may indicate not applicable.
+  payment_value:
+    type: numeric
+    unit: BRL
+    # GUESSED[columns.payment_value.unit]: unknowable from the data itself
+    additive: true
+    # GUESSED[columns.payment_value.additive]: additive from the column's meaning — CONFIRM
+    role: measure
+    meaning: Amount of this payment in Brazilian reais.
+
+never_sum: []
+
+time_column: null   # PROVEN temporal columns available: none
+
+# RELATIONSHIPS — record these in aid/data/joins.yaml, not here.
+#   olist_order_items: PROVEN MANY-TO-MANY: `order_id` is non-unique in BOTH olist_order_items and olist_order_payments. Joining them on it alone multiplies every measure on both sides. Aggregate one side to its own grain first.
+#   olist_order_reviews: PROVEN MANY-TO-MANY: `order_id` is non-unique in BOTH olist_order_payments and olist_order_reviews. Joining them on it alone multiplies every measure on both sides. Aggregate one side to its own grain first.
+#   olist_orders: PROVEN MANY-TO-ONE: `order_id` is non-unique in olist_order_payments, unique in olist_orders.
+
+warnings:
+  - 'NEVER join this table to olist_order_items on order_id alone. PROVEN MANY-TO-MANY: `order_id` is non-unique in BOTH olist_order_items and olist_order_payments. Joining them on it alone multiplies every measure on both sides. Aggregate one side to its own grain first.'
+  - 'NEVER join this table to olist_order_reviews on order_id alone. PROVEN MANY-TO-MANY: `order_id` is non-unique in BOTH olist_order_payments and olist_order_reviews. Joining them on it alone multiplies every measure on both sides. Aggregate one side to its own grain first.'
+
+# --- what was asked before answering ------------------------------------
+#   Test whether order_id + payment_sequential is unique
+#     SELECT order_id, payment_sequential, count(*) AS cnt FROM olist_order_payments GROUP BY order_id, payment_sequential HAVING count(*) > 1 LIMIT 5
+#     -> 0 row(s)

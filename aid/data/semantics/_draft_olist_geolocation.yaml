@@ -1,0 +1,74 @@
+# GENERATED DRAFT for olist_geolocation — not loadable until promoted.
+#
+#   PROVEN   a query ran against every row. Believe it.
+#   SUSPECT  something looks wrong and nothing can prove it. Judge it.
+#   GUESSED  a model read the column name. This is what review is for.
+#
+# Resolve every review marker before `aid semantics promote olist_geolocation`.
+
+table: olist_geolocation
+description: Brazilian geolocation reference table mapping ZIP code prefixes to latitude/longitude coordinates, city, and state. Contains repeated coordinates and exact duplicate rows; no unique key exists among the available columns.   # GUESSED
+# TODO(review)[grain_keys]: NO PROPOSED GRAIN SURVIVED TESTING.
+#   ['geolocation_zip_code_prefix', 'geolocation_lat', 'geolocation_lng'] -> PROVEN NOT unique over 1,000,163 rows: 131,707 duplicate key groups
+#   ['geolocation_zip_code_prefix', 'geolocation_lat', 'geolocation_lng', 'geolocation_city', 'geolocation_state'] -> PROVEN NOT unique over 1,000,163 rows: 128,174 duplicate key groups
+# Declare the real key set here. Until then this table stays unqueryable,
+# which is correct: an unknown grain makes every aggregate unverifiable.
+grain: UNKNOWN
+grain_keys: []
+
+columns:
+  geolocation_zip_code_prefix:
+    type: integer
+    additive: false
+    # GUESSED[columns.geolocation_zip_code_prefix.additive]: from name and type — CONFIRM
+    role: dimension
+    meaning: ZIP code prefix (first 5 digits) for a Brazilian address or region. Not unique; many rows per prefix.
+  geolocation_lat:
+    type: double precision
+    unit: degrees
+    # GUESSED[columns.geolocation_lat.unit]: unknowable from the data itself
+    additive: false
+    # GUESSED[columns.geolocation_lat.additive]: from name and type — CONFIRM
+    role: dimension
+    meaning: Latitude coordinate of the geolocation point.
+  geolocation_lng:
+    type: double precision
+    unit: degrees
+    # GUESSED[columns.geolocation_lng.unit]: unknowable from the data itself
+    additive: false
+    # GUESSED[columns.geolocation_lng.additive]: from name and type — CONFIRM
+    role: dimension
+    meaning: Longitude coordinate of the geolocation point.
+  geolocation_city:
+    type: text
+    additive: false
+    role: dimension
+    meaning: City name associated with the geolocation point. May contain spelling variations and casing differences.
+    # PROVEN non-numeric (text) — cannot be summed
+  geolocation_state:
+    type: character
+    additive: false
+    role: dimension
+    meaning: Brazilian state abbreviation (UF).
+    # PROVEN non-numeric (character) — cannot be summed
+
+never_sum: []
+
+time_column: null   # PROVEN temporal columns available: none
+
+# RELATIONSHIPS — record these in aid/data/joins.yaml, not here.
+#   (none proven against this table)
+
+warnings:
+  - 'GRAIN UNKNOWN: no proposed key set survived testing. Until a grain is declared and proven, any aggregate over this table is unverifiable and the planner must not use it.'
+
+# --- what was asked before answering ------------------------------------
+#   Test whether lat/lng pair is unique
+#     SELECT geolocation_lat, geolocation_lng, count(*) AS c FROM olist_geolocation GROUP BY geolocation_lat, geolocation_lng HAVING count(*) > 1 LIMIT 5
+#     -> 5 row(s)
+#   Test whether zip+lat+lng is unique
+#     SELECT geolocation_zip_code_prefix, geolocation_lat, geolocation_lng, count(*) AS c FROM olist_geolocation GROUP BY geolocation_zip_code_prefix, geolocation_lat, geolocation_lng HAVING count(*) > 1 LIMIT 5
+#     -> 5 row(s)
+#   Test whether all five columns together are unique
+#     SELECT geolocation_zip_code_prefix, geolocation_lat, geolocation_lng, geolocation_city, geolocation_state, count(*) AS c FROM olist_geolocation GROUP BY geolocation_zip_code_prefix, geolocation_lat, geolocation_lng, geolocation_city, geolocation_state HAVING count(*) > 1 LIMIT 5
+#     -> 5 row(s)

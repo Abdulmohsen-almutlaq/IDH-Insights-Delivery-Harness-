@@ -145,17 +145,42 @@ def check(
     table.add_column("detail", overflow="fold")
     failures = 0
 
-    # docker
-    from aid.sandbox import DEFAULT_IMAGE, docker_available, image_exists
+    # where model-written code will execute
+    from aid.sandbox import (
+        DEFAULT_IMAGE,
+        SandboxUnreachable,
+        docker_available,
+        image_exists,
+        remote_health,
+        remote_url,
+    )
 
-    if docker_available():
-        table.add_row("docker", OK, "daemon reachable")
+    executor = remote_url()
+    if executor:
+        # A configured executor replaces Docker entirely — reporting a missing
+        # local daemon here would be a failure for a dependency this run does
+        # not have.
+        table.add_row("sandbox", OK, f"remote: {executor}")
+        try:
+            reply = remote_health()
+        except (SandboxUnreachable, ValueError) as exc:
+            table.add_row("executor", BAD, str(exc)[:90]); failures += 1
+        else:
+            if reply.get("ok", True):
+                detail = reply.get("image") or "ready"
+                table.add_row("executor", OK, f"reachable ({detail})")
+            else:
+                table.add_row("executor", BAD,
+                              str(reply.get("detail") or "not ready")[:90]); failures += 1
+    elif docker_available():
+        table.add_row("sandbox", OK, "local docker")
         if image_exists(DEFAULT_IMAGE):
             table.add_row("sandbox image", OK, DEFAULT_IMAGE)
         else:
-            table.add_row("sandbox image", BAD, f"missing — run: aid build"); failures += 1
+            table.add_row("sandbox image", BAD, "missing — run: aid build"); failures += 1
     else:
-        table.add_row("docker", BAD, "daemon not running — start Docker Desktop"); failures += 1
+        table.add_row("sandbox", BAD, "docker not running — start Docker Desktop, or set "
+                                      "AID_SANDBOX_URL"); failures += 1
         table.add_row("sandbox image", WARN, "skipped")
 
     # watches — checked before the data, because the watches DEFINE which
@@ -177,7 +202,16 @@ def check(
 
         with PostgresConnector() as conn:
             present = set(conn.list_tables())
-            table.add_row("postgres", OK, f"{len(present)} tables as aid_reader")
+            where = f"in schema '{conn.source_schema}'"
+            if present:
+                table.add_row("postgres", OK, f"{len(present)} tables {where}")
+            else:
+                # A schema that holds nothing is indistinguishable from a schema
+                # that does not exist, and both look like "the database is fine"
+                # until a catalog build returns nothing. Name it here instead.
+                table.add_row("postgres", BAD,
+                              f"connected, but 0 tables {where} — set AID_DB_SCHEMA "
+                              f"to the schema your tables are in"); failures += 1
 
             missing = sorted(declared - present)
             if missing:
@@ -479,11 +513,21 @@ def catalog_build() -> None:
 
     with console.status("[dim]profiling…[/]") as status:
         with PostgresConnector() as conn:
+            searched = conn.source_schema
             cat = build_catalog(
                 conn, on_progress=lambda t: status.update(f"[dim]profiling {t}…[/]"))
+
+    if not cat.tables:
+        err.print(f"no tables in schema '{searched}' — nothing was written.")
+        err.print("The connection worked; the schema is where it found nothing. Set "
+                  "AID_DB_SCHEMA to the schema holding your tables, or grant the "
+                  "connecting role SELECT on them.")
+        raise typer.Exit(1)
+
     path = save_catalog(cat)
 
-    console.print(f"[green]{len(cat.tables)} tables profiled[/] -> {path}")
+    console.print(f"[green]{len(cat.tables)} tables profiled[/] "
+                  f"[dim]from schema '{searched}'[/] -> {path}")
 
     table = Table(show_header=True, header_style="bold")
     table.add_column("table"); table.add_column("rows", justify="right")
@@ -602,7 +646,9 @@ def catalog_describe(
 ) -> None:
     """Propose semantics for undocumented tables, then prove what is provable.
 
-    One model call per table. Grain candidates are tested in SQL against every
+    Each table is explored with read-only probe queries, then described. That is
+    a bounded loop plus one call, so budget up to `max_iterations + 1` calls per
+    table rather than one. Grain candidates are tested in SQL against every
     row; a table whose proposals all fail is written with grain UNKNOWN and
     stays unqueryable, which is the correct outcome rather than a failure.
 
@@ -612,6 +658,7 @@ def catalog_describe(
     from aid.catalog import load_catalog
     from aid.describe import describe_many, write_semantics_draft
     from aid.llm import make_llm
+    from aid.prompts import get_prompt
 
     cat = load_catalog()
     if cat is None:
@@ -632,8 +679,12 @@ def catalog_describe(
 
     llm = make_llm()
     lanes = min(workers, len(targets))
-    console.print(f"[dim]describing {len(targets)} table(s), {lanes} at a time — "
-                  f"one model call each[/]\n")
+    # The ceiling, read from the prompt that enforces it, so this line cannot
+    # drift from what the loop is actually allowed to spend.
+    per_table = (get_prompt("describe_table_probe").max_iterations or 4) + 1
+    console.print(f"[dim]describing {len(targets)} table(s), {lanes} at a time — each "
+                  f"explored then described, up to {per_table} model calls per table "
+                  f"({len(targets) * per_table} max)[/]\n")
 
     failures = 0
     with console.status("[dim]waiting on the model...[/]"):
@@ -685,6 +736,35 @@ def semantics_drafts() -> None:
                       + (f"  [yellow]{len(todos)} unresolved[/]" if todos else ""))
 
 
+@semantics_app.command("check")
+def semantics_check(
+    drafts: bool = typer.Option(False, "--drafts",
+                                help="Include drafts. Noisier: a draft has not been agreed yet."),
+) -> None:
+    """Compare the semantics files against each other.
+
+    Every other check in this tool asks about one table. This asks the question
+    only the set can answer: does the same column mean the same thing in every
+    file that mentions it?
+    """
+    from aid.consistency import check_consistency
+
+    found = check_consistency(include_drafts=drafts)
+    if not found:
+        scope = "drafts and promoted files" if drafts else "promoted files"
+        console.print(f"{OK}  the {scope} agree with each other")
+        return
+
+    for item in found:
+        colour = "red" if item.severity == "error" else "yellow"
+        console.print(f"[{colour}]{item.severity}[/]  [bold]{item.column}.{item.field}[/]")
+        console.print(f"      {item.detail}")
+    errors = [f for f in found if f.severity == "error"]
+    console.print(f"\n{len(found)} disagreement(s), {len(errors)} blocking")
+    if errors:
+        raise typer.Exit(1)
+
+
 @semantics_app.command("promote")
 def semantics_promote(
     table: str = typer.Argument(..., help="Table whose draft should go live."),
@@ -721,6 +801,77 @@ def semantics_promote(
 
     console.print(f"{OK}  promoted -> [bold]{path.relative_to(REPO)}[/]")
     console.print(f"[dim]{table} is now queryable by the planner[/]")
+
+
+@semantics_app.command("promote-ready")
+def semantics_promote_ready(
+    apply: bool = typer.Option(False, "--apply",
+                               help="Actually promote. Without this it only reports."),
+) -> None:
+    """Promote every draft that has nothing left for a human to decide.
+
+    This does NOT relax anything. It runs the same `Promotion.apply()` as
+    promoting one table by hand — the grain is re-proven against live data, the
+    column set is diffed, and any unresolved review marker still refuses. What
+    it removes is the typing, not the gate.
+
+    That distinction is the whole design. Most drafts stall not because they are
+    wrong but because promoting nine files by hand is nine commands, so the
+    proven ones wait behind the two that need thought.
+    """
+    from aid.authoring import PromotionRefused
+    from aid.catalog import load_catalog
+    from aid.data import SEMANTICS_DIR
+    from aid.db import PostgresConnector
+    from aid.describe import semantics_promotion
+
+    cat = load_catalog()
+    if cat is None:
+        err.print("no catalog. Run: aid catalog build")
+        raise typer.Exit(1)
+
+    drafts = sorted(p.stem.removeprefix("_draft_")
+                    for p in SEMANTICS_DIR.glob("_draft_*.yaml"))
+    if not drafts:
+        console.print("[dim]no drafts. Create some: aid catalog describe[/]")
+        return
+
+    ready: list[str] = []
+    blocked: list[tuple[str, list[str]]] = []
+    with PostgresConnector() as db:
+        for table in drafts:
+            promotion = semantics_promotion(table, db.conn, cat)
+            report = promotion.revalidate(promotion.draft.read_text(encoding="utf-8"))
+            errors = [d.message for d in report.diagnostics if d.severity == "error"]
+            # `revalidate` covers the grain and the column set; `apply` also
+            # refuses on unresolved markers. Ask for both here so the report
+            # matches what would actually happen.
+            from aid.authoring.rules import unresolved_todos
+            errors += [f"unresolved: {line}" for line in
+                       unresolved_todos(promotion.draft.read_text(encoding="utf-8"))]
+            if errors:
+                blocked.append((table, errors))
+                continue
+            if not apply:
+                ready.append(table)
+                continue
+            try:
+                promotion.apply()
+                ready.append(table)
+            except PromotionRefused as refusal:
+                blocked.append((table, [d.message for d in refusal.report.errors]))
+
+    verb = "promoted" if apply else "ready to promote"
+    for table in ready:
+        console.print(f"{OK}  {table} [dim]{verb}[/]")
+    for table, reasons in blocked:
+        console.print(f"[yellow]needs review[/]  [bold]{table}[/]")
+        for reason in reasons[:3]:
+            console.print(f"      {reason[:160]}")
+
+    console.print(f"\n{len(ready)} {verb}, {len(blocked)} still need a human")
+    if ready and not apply:
+        console.print("[dim]re-run with --apply to promote them[/]")
 
 
 # --------------------------------------------------------------------------
@@ -1215,3 +1366,79 @@ def workspaces() -> None:
     if orphans:
         console.print(f"[dim]no data yet: {', '.join(orphans)} "
                       f"— created on first use[/]")
+
+
+@app.command()
+def links() -> None:
+    """The URLs this machine's containers are reachable at, ready to paste.
+
+    Everything here is read off the running containers and the environment, not
+    off the compose file's defaults — a port that was overridden or a container
+    that is down would otherwise be reported as a working link.
+    """
+    from aid.db.postgres import DEFAULT_DSN
+    from aid.sandbox import remote_url
+
+    def running(name: str) -> str | None:
+        try:
+            result = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.Status}}", name],
+                capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("what"); table.add_column("paste this", overflow="fold")
+    table.add_column("status", width=10)
+
+    # --- database ---
+    dsn = os.environ.get("AID_DB_DSN") or DEFAULT_DSN
+    state = running("aid-postgres")
+    table.add_row("database\n[dim]AID_DB_DSN[/]", _redact(dsn),
+                  OK if state == "running" else (WARN if state else BAD))
+
+    # --- sandbox executor ---
+    port = os.environ.get("SANDBOX_PORT", "8091")
+    url = remote_url() or f"http://localhost:{port}"
+    state = running("aid-sandbox-executor")
+    if state == "running":
+        status = OK
+    elif remote_url():
+        # Configured but not this machine's container — it may well be someone
+        # else's host, so an absent local container is not a failure.
+        status = OK
+    else:
+        status = WARN
+    table.add_row("sandbox\n[dim]AID_SANDBOX_URL[/]", url, status)
+
+    # --- web ui ---
+    web_port = os.environ.get("WEB_PORT", "8080")
+    state = running("aid-web")
+    table.add_row("web ui\n[dim]browser[/]", f"http://localhost:{web_port}/setup",
+                  OK if state == "running" else WARN)
+
+    console.print(table)
+
+    if not running("aid-sandbox-executor") and not remote_url():
+        console.print("\n[dim]The sandbox executor is optional — without it, analysis runs "
+                      "in local Docker. To start it:[/]")
+        console.print("  docker compose up -d sandbox")
+        console.print("  [dim]then put its URL in .env:[/] AID_SANDBOX_URL=http://localhost:"
+                      f"{port}")
+
+    if not (os.environ.get("AID_SANDBOX_TOKEN") or "").strip():
+        console.print("\n[yellow]No AID_SANDBOX_TOKEN set.[/] [dim]The executor mounts the "
+                      "Docker socket, so anything that can reach its port can start "
+                      "containers on this host. Set a token before exposing it.[/]")
+
+
+def _redact(dsn: str) -> str:
+    """Never print a password, even a local development one.
+
+    A pasted terminal is the most common way a credential leaves a machine, and
+    this command exists to be pasted from.
+    """
+    import re
+
+    return re.sub(r"://([^:/@]+):[^@]*@", r"://\1:***@", dsn)

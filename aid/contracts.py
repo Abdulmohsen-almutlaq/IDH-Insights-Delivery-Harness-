@@ -302,6 +302,29 @@ class InvariantResult(BaseModel):
 # --------------------------------------------------------------------------
 
 
+class DiscardedFinding(BaseModel):
+    """One finding the reviewer threw out, and why."""
+
+    index: int = Field(description="Position in the findings list under review.")
+    reason: str = Field(description="One line a non-analyst would accept.")
+
+
+class Judgement(BaseModel):
+    """The reviewer's verdict on a run's findings.
+
+    Discards and an ordering, and nothing else. There is deliberately no field
+    for an amended claim or a revised magnitude: the reviewer has no tools and
+    cannot recompute a number, so any figure it produced would be invented.
+    Its authority is to remove and to rank, which needs no arithmetic.
+    """
+
+    discarded: list[DiscardedFinding] = Field(default_factory=list)
+    ranking: list[int] = Field(
+        default_factory=list,
+        description="Surviving indices, most consequential first.",
+    )
+
+
 class Finding(BaseModel):
     """No `confidence` field, deliberately — see idea.md §4."""
 

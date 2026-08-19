@@ -13,24 +13,25 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-import sqlglot
 import yaml
 from langchain_core.runnables import RunnableConfig
-from sqlglot import exp
 
 from aid.contracts import ColumnStat, ExtractManifest, ExtractPlan
 from aid.data import joins_for, load_overview
 from aid.graph.state import RunState
 from aid.ports import deps_from, set_log_node
 from aid.prompts import get_prompt
+from aid.sqlguard import (
+    FORBIDDEN_NODES,
+    check_statement,
+    parse_one_select,
+    referenced_tables,
+)
 
-# Anything in this set, anywhere in the parse tree, fails the gate. `Command` is
-# sqlglot's catch-all for statements it could not parse into a typed node —
-# rejecting it means "unparseable" can never be mistaken for "harmless".
-FORBIDDEN_NODES = {
-    "Alter", "AlterTable", "Attach", "Command", "Copy", "Create", "Delete", "Drop",
-    "Grant", "Insert", "Merge", "Set", "Transaction", "Truncate", "Update", "Use",
-}
+# Re-exported, not redefined. The gate itself lives in aid/sqlguard.py so the
+# semantics loop can run the same check on its probe queries — two copies would
+# drift, and the weaker one is the one nobody is looking at.
+__all__ = ["FORBIDDEN_NODES", "introspect", "materialize", "plan_extract", "validate_sql"]
 
 
 def plan_extract(state: RunState, config: RunnableConfig) -> dict[str, Any]:
@@ -73,39 +74,21 @@ def validate_sql(state: RunState, config: RunnableConfig, dialect: str | None = 
     forbidden node anywhere in the tree, or a reference to a table the watch
     did not declare.
     """
-    sql = (state.get("view_sql") or "").strip().rstrip(";")
     watch = state["watch"]
-    problems: list[str] = []
 
-    if not sql:
-        return _reject(["no SQL produced"])
+    stmt, problems = parse_one_select(state.get("view_sql") or "", dialect)
+    if stmt is None:
+        return _reject(problems)
 
-    try:
-        statements = sqlglot.parse(sql, read=dialect)
-    except Exception as exc:
-        return _reject([f"SQL did not parse: {exc}"])
-
-    statements = [s for s in statements if s is not None]
-    if len(statements) != 1:
-        return _reject([f"expected exactly 1 statement, got {len(statements)}"])
-
-    stmt = statements[0]
-    if not isinstance(stmt, exp.Select):
-        problems.append(f"statement must be a SELECT, got {type(stmt).__name__}")
-
-    for node in stmt.walk():
-        node_name = type(node).__name__
-        if node_name in FORBIDDEN_NODES:
-            problems.append(f"forbidden SQL construct: {node_name}")
-
-    # CTE names look like table references to the parser; exclude them before
-    # checking the allowlist or every WITH clause trips the gate.
-    cte_names = {c.alias_or_name.lower() for c in stmt.find_all(exp.CTE)}
-    referenced = {t.name.lower() for t in stmt.find_all(exp.Table)} - cte_names
-    allowed = {d.lower() for d in watch.datasets}
-    unknown = sorted(referenced - allowed)
-    if unknown:
-        problems.append(f"references tables not declared by the watch: {unknown} (allowed: {sorted(allowed)})")
+    # The shared gate: one SELECT, no forbidden construct, nothing outside the
+    # allowlist. The watch-specific rules below are this node's own.
+    problems = check_statement(stmt, allowed_tables=set(watch.datasets))
+    # Same wording as before the extraction — "not declared" alone does not say
+    # what would have to change, and it is a watch file that has to change.
+    problems = [p.replace("references tables not declared:",
+                          "references tables not declared by the watch:")
+                for p in problems]
+    referenced = referenced_tables(stmt)
 
     # Output contract. Checked here, before the query ever runs, because the
     # column names are visible in the parse tree and a mismatch is otherwise
@@ -130,7 +113,7 @@ def validate_sql(state: RunState, config: RunnableConfig, dialect: str | None = 
         return _reject(problems)
     return {
         "last_gate": {"name": "validate_sql", "passed": True},
-        "observations": [f"validate_sql: ok, references {sorted(referenced)}"],
+        "observations": [f"validate_sql: ok, references {referenced}"],
     }
 
 

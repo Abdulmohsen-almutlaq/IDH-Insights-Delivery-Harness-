@@ -134,6 +134,27 @@ def _failure_detail(state: RunState, metric: str) -> str:
     return "no script ever reported this total"
 
 
+def _surviving_findings(state: RunState, findings: list[Finding]) -> list[Finding]:
+    """Findings the reviewer kept, in the order it asked for.
+
+    Both fields are optional and absent means "no review happened" — a run
+    where `eda_judge` was skipped for having nothing to review, or an older run
+    replayed from a checkpoint written before the stage existed. Absent must
+    therefore mean *keep everything*: defaulting the other way would let a
+    missing field silently suppress a run's entire output.
+    """
+    discarded = state.get("discarded_findings") or {}
+    order = state.get("finding_order") or []
+
+    kept = [(i, f) for i, f in enumerate(findings) if i not in discarded]
+    if not order:
+        return [f for _, f in kept]
+
+    rank = {index: position for position, index in enumerate(order)}
+    # An unranked survivor sorts last rather than vanishing — see eda_judge.
+    return [f for _, f in sorted(kept, key=lambda pair: rank.get(pair[0], len(order)))]
+
+
 def brief(state: RunState, config: RunnableConfig) -> dict[str, Any]:
     """CODE. Applies the gate, renders the brief, writes it to the run dir."""
     deps = deps_from(config)
@@ -144,8 +165,14 @@ def brief(state: RunState, config: RunnableConfig) -> dict[str, Any]:
     if unreconciled and findings:
         return _blocked(state, deps, findings, unreconciled)
 
-    delivered = [f for f in findings if _clears_gate(f, state)]
-    withheld = [f for f in findings if f not in delivered]
+    # Two filters, in this order and never the other way round. The reviewer
+    # removes what it judged unsound; the materiality gate then removes what is
+    # too small. The gate runs second and is not consulted by the reviewer,
+    # because a model that could argue a finding past a threshold would make
+    # the threshold advisory.
+    reviewed = _surviving_findings(state, findings)
+    delivered = [f for f in reviewed if _clears_gate(f, state)]
+    withheld = [f for f in reviewed if f not in delivered]
 
     lines = [f"# {watch.id}", "", f"**Question.** {watch.question}", ""]
 
@@ -160,9 +187,19 @@ def brief(state: RunState, config: RunnableConfig) -> dict[str, Any]:
         )
     elif not delivered:
         # Silence is indistinguishable from a broken pipeline. Say it explicitly.
+        # Why nothing shipped is the whole content of a quiet brief. "None
+        # cleared the floor" and "the reviewer threw them all out" call for
+        # different responses from whoever reads this, so they are not
+        # collapsed into one sentence.
+        discarded = state.get("discarded_findings") or {}
+        floor = f"{watch.materiality.min_relative_change:.0%}"
+        if discarded:
+            reason = (f"{len(discarded)} discarded on review, "
+                      f"{len(reviewed)} below the materiality floor of {floor}")
+        else:
+            reason = f"none cleared the materiality floor of {floor}"
         lines.append(
-            f"**Nothing notable.** {len(findings)} candidate finding(s) examined; none cleared "
-            f"the materiality floor of {watch.materiality.min_relative_change:.0%}."
+            f"**Nothing notable.** {len(findings)} candidate finding(s) examined; {reason}."
         )
     for f in delivered:
         dims = ", ".join(f"{k}={v}" for k, v in f.dimension_values.items()) or "overall"
@@ -198,6 +235,12 @@ def brief(state: RunState, config: RunnableConfig) -> dict[str, Any]:
         f"Run `{state['run_id']}` · {len(state.get('scripts') or [])} scripts · "
         f"{len(failed)} invariant failure(s) during analysis",
     ]
+    # A stage that was skipped and a stage that ran and found nothing produce
+    # the same silence in the body above. Only the footer can tell them apart,
+    # and a reader deciding whether to trust a quiet brief needs to know which
+    # analysis was never attempted.
+    for skipped in state.get("skipped_stages") or []:
+        lines.append(f"Stage not run — {skipped}")
     if manifest:
         lines.append(f"Extract `{manifest.sha256[:12]}` · {manifest.row_count:,} rows · {manifest.view_name}")
     lines.append(f"Scripts and manifest: `{deps.run_dir}`")

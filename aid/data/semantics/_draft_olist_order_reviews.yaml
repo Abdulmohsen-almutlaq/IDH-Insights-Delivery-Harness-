@@ -1,0 +1,91 @@
+# GENERATED DRAFT for olist_order_reviews — not loadable until promoted.
+#
+#   PROVEN   a query ran against every row. Believe it.
+#   SUSPECT  something looks wrong and nothing can prove it. Judge it.
+#   GUESSED  a model read the column name. This is what review is for.
+#
+# Resolve every review marker before `aid semantics promote olist_order_reviews`.
+
+table: olist_order_reviews
+description: Order reviews table containing customer review scores and optional comments. One row is a customer review record for an order; since neither review_id nor order_id is unique alone, the composite (order_id, review_id) is used as the grain.   # GUESSED
+grain: One row = one customer review record for an order, uniquely identified by order_id + review_id.
+# GUESSED[grain]: wording only — the keys below are proven
+grain_keys: [order_id, review_id]
+# ^ PROVEN unique over 99,224 rows (0 duplicate key groups, 0 NULL keys)
+
+columns:
+  review_id:
+    type: text
+    additive: false
+    role: key
+    meaning: Identifier for the review. Not unique alone in this table; combined with order_id for grain.
+    # PROVEN part of the grain (PROVEN unique over 99,224 rows (0 duplicate key groups, 0 NULL keys))
+  order_id:
+    type: text
+    additive: false
+    role: key
+    meaning: Foreign key to olist_orders. Part of this table's composite grain.
+    # PROVEN part of the grain (PROVEN unique over 99,224 rows (0 duplicate key groups, 0 NULL keys))
+  review_score:
+    type: integer
+    unit: 1-5 scale
+    # GUESSED[columns.review_score.unit]: unknowable from the data itself
+    additive: false
+    role: measure
+    meaning: Customer rating from 1 to 5. Summing is not meaningful; use average or counts.
+    # SUSPECT ordinal/categorical, not a measure: only 5 distinct values spanning 1..5. Summing a count or a code is meaningless. Judge from the column's purpose.
+  review_comment_title:
+    type: text
+    additive: false
+    role: metadata
+    meaning: Optional free-text title of the review comment.
+    # PROVEN non-numeric (text) — cannot be summed
+  review_comment_message:
+    type: text
+    additive: false
+    role: metadata
+    meaning: Optional free-text body of the review comment.
+    # PROVEN non-numeric (text) — cannot be summed
+  review_creation_date:
+    type: timestamp without time zone
+    additive: false
+    role: timestamp
+    meaning: Date when the review was created. Stored at midnight, so likely a date-only value.
+    # PROVEN non-numeric (timestamp without time zone) — cannot be summed
+  review_answer_timestamp:
+    type: timestamp without time zone
+    additive: false
+    role: timestamp
+    meaning: Exact timestamp when the review answer was submitted. Primary time axis for the table.
+    # PROVEN non-numeric (timestamp without time zone) — cannot be summed
+
+never_sum: []
+
+time_column: review_answer_timestamp   # GUESSED from ['review_creation_date', 'review_answer_timestamp']
+
+# RELATIONSHIPS — record these in aid/data/joins.yaml, not here.
+#   olist_order_items: PROVEN MANY-TO-MANY: `order_id` is non-unique in BOTH olist_order_items and olist_order_reviews. Joining them on it alone multiplies every measure on both sides. Aggregate one side to its own grain first.
+#   olist_order_payments: PROVEN MANY-TO-MANY: `order_id` is non-unique in BOTH olist_order_payments and olist_order_reviews. Joining them on it alone multiplies every measure on both sides. Aggregate one side to its own grain first.
+#   olist_orders: PROVEN MANY-TO-ONE: `order_id` is non-unique in olist_order_reviews, unique in olist_orders.
+
+warnings:
+  - 'NEVER join this table to olist_order_items on order_id alone. PROVEN MANY-TO-MANY: `order_id` is non-unique in BOTH olist_order_items and olist_order_reviews. Joining them on it alone multiplies every measure on both sides. Aggregate one side to its own grain first.'
+  - 'NEVER join this table to olist_order_payments on order_id alone. PROVEN MANY-TO-MANY: `order_id` is non-unique in BOTH olist_order_payments and olist_order_reviews. Joining them on it alone multiplies every measure on both sides. Aggregate one side to its own grain first.'
+  - 'PROVEN over half NULL: [''review_comment_title'', ''review_comment_message'']. Filters and joins on these silently drop most rows.'
+
+# --- what was asked before answering ------------------------------------
+#   Test whether (order_id, review_id) is unique
+#     SELECT order_id, review_id, COUNT(*) AS n FROM olist_order_reviews GROUP BY order_id, review_id HAVING COUNT(*) > 1 LIMIT 5
+#     -> 0 row(s)
+#   Test whether (review_id, review_answer_timestamp) is unique
+#     SELECT review_id, review_answer_timestamp, COUNT(*) AS n FROM olist_order_reviews GROUP BY review_id, review_answer_timestamp HAVING COUNT(*) > 1 LIMIT 5
+#     -> 5 row(s)
+#   Test whether (order_id, review_answer_timestamp) is unique
+#     SELECT order_id, review_answer_timestamp, COUNT(*) AS n FROM olist_order_reviews GROUP BY order_id, review_answer_timestamp HAVING COUNT(*) > 1 LIMIT 5
+#     -> 0 row(s)
+#   Characterise duplicated review_id rows
+#     SELECT review_id, COUNT(*) AS n, COUNT(DISTINCT order_id) AS distinct_orders, COUNT(DISTINCT review_answer_timestamp) AS distinct_answer_ts FROM olist_order_reviews GROUP BY review_id HAVING COUNT(*) > 1 LIMIT 5
+#     -> 5 row(s)
+#   Characterise duplicated order_id rows
+#     SELECT order_id, COUNT(*) AS n, COUNT(DISTINCT review_id) AS distinct_reviews, COUNT(DISTINCT review_answer_timestamp) AS distinct_answer_ts, MIN(review_creation_date) AS min_created, MAX(review_creation_date) AS max_created FROM olist_order_reviews GROUP BY order_id HAVING COUNT(*) > 1 LIMIT 5
+#     -> 5 row(s)

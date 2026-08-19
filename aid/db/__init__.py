@@ -2,9 +2,15 @@
 
 import os
 
-from aid.db.postgres import PostgresConnector, ReadOnlyPostgresConnector
+from aid.db.postgres import (
+    DEFAULT_SOURCE_SCHEMA,
+    PostgresConnector,
+    ReadOnlyPostgresConnector,
+    source_schema_from_env,
+)
 
-__all__ = ["PostgresConnector", "ReadOnlyPostgresConnector", "make_connector"]
+__all__ = ["DEFAULT_SOURCE_SCHEMA", "PostgresConnector", "ReadOnlyPostgresConnector",
+           "make_connector", "source_schema_from_env"]
 
 
 def make_connector(dsn: str | None = None, profile: str | None = None):

@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import { EmptyState, ErrorState, LoadingRows } from "@/components/states"
+import { PageHeader } from "@/components/page-header"
 
 function headline(run: RunSummary): string {
   if (run.findings.length) return run.findings[0].claim
@@ -22,7 +23,7 @@ function RunRow({ run }: { run: RunSummary }) {
   return (
     <Link
       to={`/runs/${encodeURIComponent(run.run_id)}`}
-      className="group flex items-start gap-4 rounded-lg border bg-card p-4 transition-colors hover:border-foreground/20 hover:bg-accent/40"
+      className="group flex items-start gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10 transition-all hover:bg-accent/40 hover:ring-foreground/20"
     >
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -114,33 +115,25 @@ export function RunsPage() {
   const statuses = [...new Set(runs.map((r) => r.status))]
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Runs</h1>
-          <p className="text-sm text-muted-foreground">
-            Every brief, and the evidence behind it. Open a run to trace a number back to the script
-            that computed it.
-          </p>
-        </div>
-        <Button variant="ghost" size="sm" onClick={reload} disabled={loading} className="text-xs">
-          <RefreshCw className={cn("mr-1.5 size-3.5", loading && "animate-spin")} aria-hidden />
-          Refresh
-        </Button>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        title="Runs"
+        description="Every brief, and the evidence behind it. Open a run to trace a number back to the script that computed it."
+        action={
+          <Button variant="ghost" size="sm" onClick={reload} disabled={loading} className="text-xs">
+            <RefreshCw className={cn("mr-1.5 size-3.5", loading && "animate-spin")} aria-hidden />
+            Refresh
+          </Button>
+        }
+      />
 
       {loading && !data && <LoadingRows />}
       {error && <ErrorState error={error} />}
       {data && data.length === 0 && (
         <EmptyState
           title="No runs yet"
-          hint={
-            <>
-              Run one with{" "}
-              <code className="rounded bg-muted px-1 py-0.5 text-xs">aid run &lt;watch-id&gt;</code>{" "}
-              — the ids are on the Watches page.
-            </>
-          }
+          hint="A run answers one watched question and produces a brief. Every figure in it traces back to a script you can read."
+          action={{ to: "/watches", label: "Go to watches" }}
         />
       )}
 

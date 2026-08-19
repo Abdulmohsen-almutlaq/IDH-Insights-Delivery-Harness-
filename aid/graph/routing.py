@@ -29,3 +29,53 @@ def after_validate_sql(state: RunState) -> GateExit:
 
 def after_assert_semantics(state: RunState) -> GateExit:
     return _route(state, "assert_semantics")
+
+
+# --------------------------------------------------------------------------
+# Stage skipping — deterministic, and deliberately not a gate
+# --------------------------------------------------------------------------
+#
+# These are not gates. A gate decides whether a run may CONTINUE; these decide
+# whether a stage is WORTH RUNNING, which is a different question with a
+# different safe default. A gate that cannot decide must abort. A skip that
+# cannot decide must run the stage.
+#
+# Every input is code-derived — the semantics contract the gate already
+# verified, the profile the harness computed, the watch a human wrote. No model
+# is asked whether it has seen enough, because a model that can skip its own
+# checks is the property `build.py` exists to remove.
+
+StageExit = Literal["run", "skip"]
+
+
+def _skip(state: RunState, skill_name: str) -> StageExit:
+    from aid.skills import get_skill, requirement_context
+
+    ok, _reason = get_skill(skill_name).satisfied_by(requirement_context(state))
+    return "run" if ok else "skip"
+
+
+def after_eda_univariate(state: RunState) -> StageExit:
+    """Is there anything for the relational stage to relate?
+
+    Fewer than two numeric columns and there is no correlation to compute, no
+    group difference to test, and no conditioning to do — six scripts spent
+    establishing that. The saving is real and the reasoning does not depend on
+    what any agent thinks it found.
+    """
+    return _skip(state, "relational")
+
+
+def after_eda_temporal(state: RunState) -> StageExit:
+    """Is there anything for the reviewer to adjudicate?
+
+    Zero findings means zero to review. This is where "do not run it all if the
+    output is already done" actually pays: a quiet run — the common case for a
+    watch that fires nightly — stops here instead of paying for a review of an
+    empty list.
+
+    Note the asymmetry with the stages above: this reads `findings`, which an
+    agent produced. It is still deterministic, because the question asked is
+    "how many are there", not "are they good enough".
+    """
+    return _skip(state, "adjudication")

@@ -28,5 +28,13 @@ node_modules/
 # per-machine config and the key that opens it is not in this repo.
 profiles.json
 
+# The model connection saved from the UI. The key inside is encrypted, but the
+# file is per-machine config all the same.
+llm.json
+
 # Per-profile data: runs, watches, semantics and catalogs per customer.
 workspaces/
+
+# Profiled from whatever database this machine points at. Rebuilt by
+# `aid catalog build`, and describes one customer's schema, not the project.
+catalog/

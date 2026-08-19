@@ -217,7 +217,7 @@ class LoopOutcome:
 
 def author_from_suggestion(suggestion: Suggestion, ctx: AuthoringContext, llm: Any, *,
                            conn: Any = None, watch_id: str | None = None,
-                           schema: str = "public",
+                           schema: str | None = None,
                            max_draft_retries: int = MAX_DRAFT_RETRIES,
                            max_floor_retries: int = MAX_FLOOR_RETRIES) -> LoopOutcome:
     """Run the loop. Returns without writing anything — the caller renders.

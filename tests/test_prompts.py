@@ -10,8 +10,14 @@ import pytest
 
 from aid.prompts import get_prompt, result_marker
 
-ALL_PROMPTS = ["plan_extract", "derive_semantics", "eda_shape", "eda_hypothesis",
+ALL_PROMPTS = ["plan_extract", "derive_semantics",
+               "eda_univariate", "eda_relational", "eda_temporal", "eda_judge",
                "describe_table", "select_tables", "draft_watch", "ground_floors"]
+
+# The three EDA stages that run code. `eda_judge` is deliberately absent: it has
+# no tools, so a sandbox contract in its system text would describe a capability
+# it does not have.
+CODE_RUNNING_EDA = ["eda_univariate", "eda_relational", "eda_temporal"]
 
 
 def test_every_prompt_loads_with_a_fully_resolved_system():
@@ -26,11 +32,18 @@ def test_unknown_prompt_fails_with_the_available_names():
         get_prompt("does_not_exist")
 
 
-def test_result_marker_is_baked_into_both_eda_systems():
+def test_result_marker_is_baked_into_every_code_running_eda_system():
     marker = result_marker()
     assert marker == "AID_RESULT:"
-    for name in ("eda_shape", "eda_hypothesis"):
+    for name in CODE_RUNNING_EDA:
         assert marker in get_prompt(name).system
+
+
+def test_the_judge_is_never_told_how_to_run_code():
+    """Its whole authority rests on not being able to generate new evidence."""
+    system = get_prompt("eda_judge").system
+    assert result_marker() not in system
+    assert "run_cell" not in system
 
 
 def test_parser_and_prompts_share_one_marker():
@@ -41,8 +54,9 @@ def test_parser_and_prompts_share_one_marker():
 
 
 def test_iteration_budgets_come_from_the_json():
-    assert get_prompt("eda_shape").max_iterations == 5
-    assert get_prompt("eda_hypothesis").max_iterations == 15
+    assert get_prompt("eda_univariate").max_iterations == 5
+    assert get_prompt("eda_relational").max_iterations == 6
+    assert get_prompt("eda_temporal").max_iterations == 15
     assert get_prompt("plan_extract").max_iterations is None
 
 
@@ -89,5 +103,5 @@ def test_missing_token_raises_instead_of_leaking_into_the_prompt():
 def test_json_braces_in_prompt_text_survive_rendering():
     """The AID_RESULT example line contains literal JSON braces; the {{token}}
     syntax must leave them intact."""
-    system = get_prompt("eda_hypothesis").system
+    system = get_prompt("eda_temporal").system
     assert '{"rows": <int>' in system

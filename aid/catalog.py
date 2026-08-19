@@ -82,10 +82,75 @@ class ColumnProfile:
         """Why this column must not be summed, if it must not be. PROVEN only."""
         if self.ratio_of:
             a, b = self.ratio_of
-            return f"PROVEN ratio-shaped: equals {a} / {b} across sampled rows"
+            # SAMPLED, not PROVEN: `prove_ratio` tests 5,000 rows, not all of
+            # them. The distinction is not pedantry — anything that decides to
+            # trust a basis string reads that first word, and a sampled result
+            # labelled PROVEN is one that skips review it should have had.
+            return f"SAMPLED ratio-shaped: equals {a} / {b} across sampled rows"
         if self.is_numeric and self.bounded_unit_interval and self.n_distinct > 10:
             return "PROVEN every value in [0,1] with >10 distinct values — a rate, not a measure"
+        return self.coordinate_reason()
+
+    def coordinate_reason(self) -> str | None:
+        """Is this a position on the globe rather than a quantity? PROVEN.
+
+        Summing latitude is meaningless in a way summing revenue is not, and no
+        amount of reading the column name settles it — the ranges do. A float
+        that never leaves ±90 (or ±180) across hundreds of thousands of
+        distinct values is a coordinate; a measure that happened to fit would
+        need every one of those values to land inside the bound by accident.
+
+        Cardinality is part of the proof, not decoration. Without it a column
+        holding only -1, 0 and 1 qualifies, and that is a flag, not a place.
+        """
+        if not self.is_numeric or self.min is None or self.max is None:
+            return None
+        if self.n_distinct <= 1_000:
+            return None
+        try:
+            lo, hi = float(self.min), float(self.max)
+        except (TypeError, ValueError):
+            return None
+        # Latitude first: its bound is the tighter one, so a column inside ±90
+        # is reported as a latitude rather than as the longitude it also fits.
+        for bound, axis in ((90.0, "latitude"), (180.0, "longitude")):
+            if -bound <= lo and hi <= bound and (lo < 0 or hi > bound / 2):
+                return (f"PROVEN geographic {axis}: {self.n_distinct:,} distinct values, all "
+                        f"within ±{bound:g} ({lo:g}..{hi:g}). A coordinate is a position, "
+                        f"not a quantity — summing it produces a point in the ocean.")
         return None
+
+    def code_reason(self) -> str | None:
+        """Is this a numeric CODE rather than a number? DERIVED, not proven.
+
+        A postcode is stored as an integer and summing it is meaningless, but
+        nothing in the data says so: the values are integers in a range, which
+        is also what a real count looks like. What distinguishes them is that a
+        code never starts at zero, never goes negative, and has far too many
+        distinct values to be an ordinal.
+
+        Deliberately DERIVED. It is the strongest thing available short of
+        asking a person, and labelling it PROVEN would let it auto-promote on
+        evidence that does not actually prove it.
+        """
+        if not self.is_numeric or self.min is None or self.max is None:
+            return None
+        if self.type not in {"smallint", "integer", "bigint"}:
+            return None
+        if self.n_distinct < 100:
+            return None                      # an ordinal, handled elsewhere
+        try:
+            lo, hi = float(self.min), float(self.max)
+        except (TypeError, ValueError):
+            return None
+        if lo <= 0:
+            return None                      # a real count reaches zero
+        if not any(tag in self.name.lower()
+                   for tag in ("zip", "postcode", "postal", "prefix", "code", "_no")):
+            return None
+        return (f"DERIVED numeric code, not a measure: {self.n_distinct:,} distinct integers "
+                f"spanning {lo:g}..{hi:g}, never zero or negative, and named like an "
+                f"identifier. Summing a postcode has no meaning.")
 
     def measure_suspicion(self) -> str | None:
         """A reason to DOUBT this is a measure, where nothing can prove it either way.

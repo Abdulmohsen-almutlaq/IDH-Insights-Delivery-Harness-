@@ -34,9 +34,25 @@ from aid.authoring.render import scalar
 from aid.catalog import Catalog, GrainProof, TableProfile, prove_grain
 from aid.data import SEMANTICS_DIR
 from aid.prompts import get_prompt
+from aid.sqlguard import check_select
 
 SAMPLE_ROWS = 20
 MAX_GRAIN_CANDIDATES = 4
+
+# Below this many distinct values a numeric column is an ordinal or a code, not
+# a quantity — so additivity stays a question for a person rather than being
+# derived. Set above the largest dimension cardinality seen in practice and
+# well below any real measure's.
+CONTINUOUS_MIN_DISTINCT = 500
+
+# A probe is a question about shape — "does this key repeat", "how many rows
+# have a null here". Those answer in a handful of rows. A probe that wants
+# thousands is asking for the data itself, which is not what this step is for.
+PROBE_MAX_ROWS = 50
+
+# Guards the prompt, not the database: 50 wide rows pasted back into the next
+# turn crowds out the column profile that is actually load-bearing.
+PROBE_MAX_CHARS = 4_000
 
 
 # --------------------------------------------------------------------------
@@ -108,6 +124,10 @@ class DescribeResult:
     columns: list[ProvenColumn] = field(default_factory=list)
     joins: list[Any] = field(default_factory=list)          # JoinProof
     warnings: list[str] = field(default_factory=list)
+    # Every query the model ran while working this table out. Kept because a
+    # loop whose reasoning is not on the record cannot be reviewed — and review
+    # is the entire point of writing a draft rather than a live file.
+    probes: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def grain_known(self) -> bool:
@@ -235,6 +255,16 @@ def _prove_column(col: Any, proposal: SemanticsProposal,
                             unit=unit, additive=False, never_sum=True,
                             basis=proven_never_sum + " — overrides the proposal")
 
+    # A numeric code — a postcode, a prefix. DERIVED rather than PROVEN, and
+    # deliberately settled here instead of being sent to a reviewer: the answer
+    # is never in doubt, and a question whose answer is never in doubt trains
+    # reviewers to approve without reading. That habit is what makes the four
+    # questions further down, which are genuinely hard, get approved too.
+    code = col.code_reason()
+    if code:
+        return ProvenColumn(name=col.name, type=col.type, meaning=meaning, role=role,
+                            unit=unit, additive=False, never_sum=True, basis=code)
+
     if grain and col.name in grain.keys:
         return ProvenColumn(name=col.name, type=col.type, meaning=meaning, role="key",
                             unit=None, additive=False, never_sum=False,
@@ -261,10 +291,36 @@ def _prove_column(col: Any, proposal: SemanticsProposal,
         return ProvenColumn(name=col.name, type=col.type, meaning=meaning, role=role,
                             unit=unit, additive=False, never_sum=False, basis=suspicion)
 
+    # An unbounded, high-cardinality numeric with a real zero point, which the
+    # model also read as additive. Two independent lines of evidence agreeing
+    # is not proof, but it is more than a guess, and asking a human to confirm
+    # that revenue can be summed spends the one thing review has least of.
+    if additive and _looks_continuous(col):
+        return ProvenColumn(
+            name=col.name, type=col.type, meaning=meaning, role=role, unit=unit,
+            additive=True, never_sum=False,
+            basis=(f"DERIVED additive: {col.n_distinct:,} distinct values from "
+                   f"{col.min}, continuous and unbounded above — an extensive "
+                   f"quantity. The model read it the same way."))
+
     basis = ("GUESSED additive from the column's meaning — CONFIRM"
              if additive else "GUESSED from name and type — CONFIRM")
     return ProvenColumn(name=col.name, type=col.type, meaning=meaning, role=role,
                         unit=unit, additive=additive, never_sum=False, basis=basis)
+
+
+def _looks_continuous(col: Any) -> bool:
+    """Enough distinct values, and a real zero, to be a quantity rather than a
+    label. The cardinality floor is what keeps a dimension code out: a column
+    with 20 distinct integers is an ordinal whatever it is called.
+    """
+    if col.min is None:
+        return False
+    try:
+        low = float(col.min)
+    except (TypeError, ValueError):
+        return False
+    return col.n_distinct >= CONTINUOUS_MIN_DISTINCT and low >= 0
 
 
 def _warnings_for(profile: TableProfile, catalog: Catalog,
@@ -301,39 +357,243 @@ def _warnings_for(profile: TableProfile, catalog: Catalog,
 # --------------------------------------------------------------------------
 
 
+
+# --------------------------------------------------------------------------
+# The probe tool — how the model asks, before it answers
+# --------------------------------------------------------------------------
+
+
+PROBE_SQL_TOOL = {
+    "name": "probe_sql",
+    "description": (
+        "Run one read-only SELECT against the table you are documenting and read the "
+        "result. Use it to TEST a candidate key before proposing it — "
+        "`SELECT k, count(*) FROM t GROUP BY k HAVING count(*) > 1 LIMIT 5` returning "
+        "no rows means k is unique. Results are capped, so aggregate rather than "
+        "selecting raw rows."),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "sql": {"type": "string", "description": "A single SELECT. No other statement."},
+            "purpose": {"type": "string", "description": "What this establishes, one line."},
+        },
+        "required": ["sql", "purpose"],
+    },
+}
+
+
+def probe_handler(conn: Any, table: str, record: list[dict[str, Any]]):
+    """Build the `probe_sql` handler for one table.
+
+    Closes over the connection and the table because the tool signature is
+    fixed by the model's schema, and the allowlist must not be something the
+    model can influence.
+    """
+
+    def probe_sql(sql: str = "", purpose: str = "", **extra: Any) -> dict[str, Any]:
+        # `**extra` rather than a strict signature: the loop calls this as
+        # `handler(**tool_input)`, so a model that invents one argument —
+        # `{"sql":…, "purpose":…, "limit":5}` — would raise TypeError, and the
+        # loop would report the whole table as failed. A rejected probe is
+        # meant to come back as a correctable result; an unexpected argument is
+        # the same kind of mistake and gets the same treatment.
+        entry: dict[str, Any] = {"sql": sql, "purpose": purpose}
+        record.append(entry)
+
+        if not sql:
+            entry["rejected"] = ["no sql provided"]
+            return {"error": ["`sql` is required and was empty"]}
+        if extra:
+            return {"error": [f"unknown argument(s): {sorted(extra)}"],
+                    "hint": "probe_sql takes exactly `sql` and `purpose`. "
+                            "Put row limits in the SQL itself with LIMIT."}
+
+        # Refused queries come back as a RESULT, not an exception. A rejected
+        # probe is information the model should correct from — the same way a
+        # crashed cell is in the analysis loop — and raising here would abandon
+        # a table over one malformed query.
+        problems = check_select(sql, allowed_tables={table})
+        if problems:
+            entry["rejected"] = problems
+            return {"error": problems,
+                    "hint": f"Only a single read-only SELECT against {table} is allowed."}
+
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql)
+                if cur.description is None:
+                    entry["rejected"] = ["returned no result set"]
+                    return {"error": ["that statement returned no result set"]}
+                names = [d.name for d in cur.description]
+                rows = cur.fetchmany(PROBE_MAX_ROWS)
+        except Exception as exc:                              # noqa: BLE001
+            # The database's own message is the useful part: "column x does not
+            # exist" is a correctable mistake and should read as one.
+            entry["rejected"] = [f"{type(exc).__name__}: {exc}"]
+            # The connection is left unusable by a failed statement inside a
+            # transaction; roll back so the next probe still works.
+            try:
+                conn.rollback()
+            except Exception:            # noqa: BLE001, S110 — best effort; a
+                pass                     # connection we cannot reset is already lost
+            return {"error": [f"{type(exc).__name__}: {str(exc)[:300]}"]}
+
+        rendered = [{name: _truncate(value, 40) for name, value in zip(names, row)}
+                    for row in rows]
+        out: dict[str, Any] = {
+            "columns": names,
+            "rows": rendered,
+            "returned": len(rows),
+            "truncated": len(rows) == PROBE_MAX_ROWS,
+        }
+        text = str(out)
+        if len(text) > PROBE_MAX_CHARS:
+            keep = max(1, len(rendered) // 2)
+            out["rows"] = rendered[:keep]
+            out["truncated"] = True
+        entry["returned"] = len(rows)
+        return out
+
+    return probe_sql
+
+
+def _probe_block(probes: list[dict[str, Any]]) -> str:
+    """What the loop learned, as evidence for the proposal call.
+
+    Only the queries that actually ran. A rejected probe taught the model
+    something in the moment, but replaying it here would present a query that
+    never executed as though it were a finding.
+    """
+    lines = []
+    for probe in probes:
+        if probe.get("rejected"):
+            continue
+        lines.append(f"  {probe.get('purpose') or 'probe'}")
+        lines.append(f"    {probe['sql']}")
+        lines.append(f"    -> {probe.get('returned', 0)} row(s)")
+    return "\n".join(lines) or "  (no probes ran)"
+
+
+def _table_context(conn: Any, profile: TableProfile, catalog: Catalog) -> dict[str, str]:
+    """The blocks both the loop and the proposal call need, built once.
+
+    `_sample_block` runs a query, so building this twice per table would double
+    the sample read for no reason and — worse — could show the loop and the
+    proposal two different samples of the same table.
+    """
+    return {
+        "table_name": profile.name,
+        "row_count": f"{profile.row_count:,}",
+        "columns": _columns_block(profile),
+        "sample_rows": _sample_block(conn, profile.name, [c.name for c in profile.columns]),
+        "neighbours": _neighbours_block(profile, catalog),
+    }
+
+
 def propose_semantics(conn: Any, profile: TableProfile, catalog: Catalog, llm: Any,
-                      correction: list[str] | None = None) -> SemanticsProposal:
+                      correction: list[str] | None = None,
+                      probes: list[dict[str, Any]] | None = None,
+                      context: dict[str, str] | None = None) -> SemanticsProposal:
     prompt = get_prompt("describe_table")
     user = prompt.render_user(
-        table_name=profile.name,
-        row_count=f"{profile.row_count:,}",
-        columns=_columns_block(profile),
-        sample_rows=_sample_block(conn, profile.name, [c.name for c in profile.columns]),
-        neighbours=_neighbours_block(profile, catalog),
+        **(context or _table_context(conn, profile, catalog)),
+        findings=_probe_block(probes or []),
         errors=correction,
     )
     return llm.structured(system=prompt.system, user=user, schema=SemanticsProposal)
 
 
-def describe_table(conn: Any, table: str, catalog: Catalog, llm: Any,
-                   max_retries: int = 1) -> DescribeResult:
-    """Propose, prove, and retry once with the failures as evidence.
+def run_probe_loop(conn: Any, profile: TableProfile, catalog: Catalog, llm: Any,
+                   context: dict[str, str]) -> list[dict[str, Any]]:
+    """Let the model interrogate the table before it commits to an answer.
 
-    The retry exists because a rejected grain is genuinely informative — being
-    told `[order_id]` has 9,803 duplicate groups is usually enough for a model
-    to reach `[order_id, order_item_id]`. Retrying without that evidence would
-    just be rolling the dice again, so a retry only happens when there is
-    something concrete to feed back.
+    This is the only part of describing a table where the model gets new
+    information rather than restating what it was handed. Everything it learns
+    arrives as a query result, and none of it is believed — `prove_grain` still
+    decides afterwards, over every row.
+
+    The loop is bounded by the prompt's own `max_iterations`, which is baked
+    into its system text, so the model is told the budget it is spending.
+
+    A model client with no `loop` method — the scripted fixtures, a provider
+    that cannot do tool calls — degrades to no probes rather than an error. The
+    single-shot path is still a correct way to describe a table; it is just a
+    blinder one.
+    """
+    if not hasattr(llm, "loop"):
+        return []
+
+    prompt = get_prompt("describe_table_probe")
+    probes: list[dict[str, Any]] = []
+    handler = probe_handler(conn, profile.name, probes)
+
+    try:
+        llm.loop(
+            system=prompt.system,
+            user=prompt.render_user(**context),
+            tools=[PROBE_SQL_TOOL],
+            handlers={"probe_sql": handler},
+            max_iterations=prompt.max_iterations or 4,
+        )
+    except Exception as exc:                                  # noqa: BLE001
+        # A failed exploration must not cost the table its description. What is
+        # lost is the extra evidence, and the proposal call can still run
+        # without it — so this is recorded and stepped over, not raised.
+        probes.append({"sql": "", "purpose": "the probe loop failed",
+                       "rejected": [f"{type(exc).__name__}: {str(exc)[:200]}"]})
+
+    return probes
+
+
+def describe_table(conn: Any, table: str, catalog: Catalog, llm: Any,
+                   max_retries: int = 1, probe: bool = True) -> DescribeResult:
+    """Explore, propose, prove, and retry once with the failures as evidence.
+
+    Four stages, and only the third one decides anything:
+
+    1. **Explore.** A bounded tool loop where the model runs its own read-only
+       SELECTs against this table. This is where a grain needing three columns,
+       or one that only holds under a filter, becomes findable — a sample of 20
+       rows cannot show either.
+    2. **Propose.** One structured call, with the probe results as evidence.
+    3. **Prove.** `prove_grain`, over every row. The model's reasoning has no
+       vote here; a candidate it argued itself into still fails if it fails.
+    4. **Correct.** A rejected grain is genuinely informative — being told
+       `[order_id]` has 9,803 duplicate groups is usually enough to reach
+       `[order_id, order_item_id]`. Retrying without that evidence would just be
+       rolling the dice, so a retry only happens when there is something
+       concrete to feed back.
+
+    `probe=False` skips stage 1 and gives back the original single-shot path,
+    which is what the tests and any cost-sensitive caller want.
     """
     profile = catalog.table(table)
     if profile is None:
         raise KeyError(f"table {table!r} is not in the catalog; run `aid catalog build`")
 
+    # An empty table cannot have a grain proven against it: `prove_grain`
+    # returns holds=False at 0 rows, so every candidate fails and the loop would
+    # spend its whole budget interrogating nothing. Say "empty" rather than
+    # "unknown" — they are different problems with different fixes.
+    if profile.row_count == 0:
+        empty = DescribeResult(table=table, profile=profile,
+                               proposal=SemanticsProposal(), grain=None)
+        empty.columns = [_prove_column(col, empty.proposal, None) for col in profile.columns]
+        empty.warnings = [
+            (f"{table} has no rows, so no grain can be proven against it and no model "
+             f"was called. Load the table, then describe it.")]
+        return empty
+
+    context = _table_context(conn, profile, catalog)
+    probes = run_probe_loop(conn, profile, catalog, llm, context) if probe else []
+
     correction: list[str] | None = None
     result = None
     for _ in range(max_retries + 1):
-        proposal = propose_semantics(conn, profile, catalog, llm, correction)
+        proposal = propose_semantics(conn, profile, catalog, llm, correction,
+                                     probes=probes, context=context)
         result = prove_proposal(conn, profile, proposal, catalog)
+        result.probes = probes
         if result.grain_known:
             return result
         correction = result.rejection_messages()
@@ -346,10 +606,15 @@ def describe_many(tables: list[str], catalog: Catalog, llm: Any, *,
                   workers: int = 4) -> Iterable[tuple[str, DescribeResult | None, Exception | None]]:
     """Describe several tables concurrently, yielding as each finishes.
 
-    Almost the entire wall-clock cost is one model call per table waiting on the
-    network, and the tables are independent — nothing about describing
-    `olist_sellers` informs `olist_products`. Threads are the right tool for
-    blocking I/O, and the per-table SQL is a handful of aggregates.
+    Almost the entire wall-clock cost is model calls waiting on the network, and
+    the tables are independent — nothing about describing `olist_sellers`
+    informs `olist_products`. Threads are the right tool for blocking I/O.
+
+    Note what `workers` now means: each lane runs a probe LOOP, so `-j 8` is
+    eight concurrent query sessions against the database rather than eight short
+    batches of aggregates. Each holds its own connection with the 30s
+    statement_timeout `harden_dsn` applies, so it is bounded — but it is a
+    heavier load profile than this function had before probing existed.
 
     Each worker opens its OWN database connection. A psycopg connection is not
     safe to use concurrently from several threads, and sharing one here would
@@ -471,7 +736,8 @@ def render_semantics_yaml(result: DescribeResult) -> str:
     never_sum = [c.name for c in result.columns if c.never_sum]
     add(f"never_sum: {scalar(never_sum)}")
     if never_sum:
-        add("# ^ PROVEN ratio- or rate-shaped. Summing these produces a number with no meaning.")
+        add("# ^ ratio-shaped, rate-shaped, a coordinate, or a numeric code. Summing")
+        add("#   these produces a number with no meaning. See each column's basis above.")
     add("")
 
     time_column = result.proposal.time_column
@@ -504,6 +770,26 @@ def render_semantics_yaml(result: DescribeResult) -> str:
     else:
         add("  []")
     add("")
+
+    # What the model asked the database before it answered.
+    #
+    # A reviewer's job is to judge the GUESSED lines, and that judgement is
+    # different when a claim rests on a query they can re-run than when it rests
+    # on a 20-row sample. Without this the loop's reasoning is invisible and the
+    # draft reads as though it were still one confident guess.
+    if result.probes:
+        add("# --- what was asked before answering ------------------------------------")
+        for probe in result.probes:
+            add(f"#   {probe.get('purpose') or 'probe'}")
+            for line in str(probe.get("sql", "")).splitlines():
+                if line.strip():
+                    add(f"#     {line.strip()}")
+            if probe.get("rejected"):
+                add(f"#     REFUSED: {'; '.join(str(r) for r in probe['rejected'])[:160]}")
+            else:
+                add(f"#     -> {probe.get('returned', 0)} row(s)")
+        add("")
+
     return "\n".join(out)
 
 

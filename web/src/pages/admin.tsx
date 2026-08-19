@@ -30,6 +30,7 @@ import { DraftEditor } from "@/components/draft-editor"
 import { JoinGraph } from "@/components/join-graph"
 import { WatchComposer } from "@/components/watch-composer"
 import { EmptyState, ErrorState, LoadingRows } from "@/components/states"
+import { PageHeader } from "@/components/page-header"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
@@ -485,21 +486,16 @@ export function AdminPage() {
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Admin</h1>
-          <p className="max-w-2xl text-sm text-muted-foreground">
-            What needs a human. Drafts can be reviewed and promoted here, and a watch's materiality
-            floors can be corrected. Nothing else is writable — not a question, not a dataset, not a
-            control total, and there is no way to trigger a run — because this service has no
-            authentication.
-          </p>
-        </div>
-        <Button variant="ghost" size="sm" onClick={reload} disabled={loading} className="text-xs">
-          <RefreshCw className={`mr-1.5 size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
-          Refresh
-        </Button>
-      </div>
+      <PageHeader
+        title="Admin"
+        description="What needs a human. Drafts can be reviewed and promoted here, and a watch's materiality floors can be corrected. Nothing else is writable — not a question, not a dataset, not a control total — because this service has no authentication."
+        action={
+          <Button variant="ghost" size="sm" onClick={reload} disabled={loading} className="text-xs">
+            <RefreshCw className={`mr-1.5 size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
+            Refresh
+          </Button>
+        }
+      />
 
       {loading && <LoadingRows rows={3} />}
       {error && <ErrorState error={error} />}

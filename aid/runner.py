@@ -3,9 +3,10 @@
     python -m aid run --watch <watch_id>
 
 Nothing here is a stub: `PostgresConnector` talks to the real database,
-`DockerSandbox` runs real containers, `make_llm()` calls a real provider. The
-only substitutable piece is the model, and `--scripted` swaps it for canned
-responses so the harness can be exercised without credentials.
+`make_sandbox()` returns something that really executes code — local Docker, or
+a remote executor when `AID_SANDBOX_URL` is set — and `make_llm()` calls a real
+provider. The only substitutable piece is the model, and `--scripted` swaps it
+for canned responses so the harness can be exercised without credentials.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from aid.db import make_connector
 from aid.graph import build_graph, new_run_state
 from aid.observability import ContextLogger
 from aid.ports import Deps
-from aid.sandbox import DEFAULT_IMAGE, DockerSandbox, docker_available, image_exists
+from aid.sandbox import make_sandbox, sandbox_preflight
 
 from aid import workspace
 
@@ -66,10 +67,12 @@ def build_deps(watch: Watch, run_id: str, llm: Any = None,
 
         llm = make_llm(logger=logger)
 
-    if not docker_available():
-        raise SystemExit("Docker is not running. Start Docker Desktop, then retry.")
-    if not image_exists(DEFAULT_IMAGE):
-        raise SystemExit(f"sandbox image missing. Run: docker build -t {DEFAULT_IMAGE} docker/sandbox")
+    # One preflight for both sandboxes: with AID_SANDBOX_URL set this checks the
+    # remote executor answers, and without it checks Docker and the image. Either
+    # way it fails before the planning calls are paid for.
+    problems = sandbox_preflight()
+    if problems:
+        raise SystemExit(problems[0])
 
     deps = Deps(
         # AID_DB_READONLY picks a connector that never issues DDL. Only the run
@@ -78,7 +81,7 @@ def build_deps(watch: Watch, run_id: str, llm: Any = None,
         db=make_connector(),
         # The extract does not exist yet; materialize writes it to this exact
         # path before any sandbox call happens.
-        sandbox=DockerSandbox(
+        sandbox=make_sandbox(
             extract_path=run_dir / "extract.parquet",
             scripts_dir=run_dir / "scripts",
             artifacts_dir=run_dir / "artifacts",

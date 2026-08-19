@@ -449,7 +449,8 @@ def _declared_fk_count() -> int | None:
         with PostgresConnector() as db, db.conn.cursor() as cur:
             cur.execute(
                 "SELECT count(*) FROM information_schema.table_constraints "
-                "WHERE constraint_type = 'FOREIGN KEY' AND table_schema = 'public'"
+                "WHERE constraint_type = 'FOREIGN KEY' AND table_schema = %s",
+                (db.source_schema,),
             )
             row = cur.fetchone()
             return int(row[0]) if row else 0
@@ -1408,18 +1409,17 @@ READY = "ready"
 def _run_preflight(watch_id: str) -> list[str]:
     """Everything that would make this run fail or waste money. Empty = go."""
     from aid.authoring import lint_watch_file
-    from aid.sandbox import DEFAULT_IMAGE, docker_available, image_exists
+    from aid.sandbox import sandbox_preflight
 
     problems: list[str] = []
 
     report = lint_watch_file(WATCH_DIR / f"{watch_id}.yaml")
     problems += [f"{d.rule}: {d.message}" for d in report.errors]
 
-    if not docker_available():
-        problems.append("the Docker daemon is not reachable — the sandbox cannot start, and "
-                        "the analysis would abort after the planning calls had been paid for")
-    elif not image_exists(DEFAULT_IMAGE):
-        problems.append(f"the sandbox image {DEFAULT_IMAGE} is missing — build it with `aid build`")
+    # Shared with `aid check` and the setup screen. A UI that says ready while
+    # `aid run` refuses is worse than no UI, and that only stays true if all
+    # three read the same function.
+    problems += sandbox_preflight()
 
     return problems
 
@@ -1450,8 +1450,10 @@ def watch_runnable(watch_id: str) -> dict[str, Any]:
 RUN_STAGES = {
     "plan_extract": "planning the extract",
     "derive_semantics": "checking the extract's grain",
-    "eda_shape": "exploring the data's shape",
-    "eda_hypothesis": "answering the question",
+    "eda_univariate": "examining each variable",
+    "eda_relational": "testing how variables relate",
+    "eda_temporal": "answering the question",
+    "eda_judge": "reviewing the findings",
 }
 
 
@@ -1551,3 +1553,401 @@ def health() -> dict[str, Any]:
     return {"ok": True,
             "runs": len(list(RUNS_DIR.glob("*"))) if RUNS_DIR.is_dir() else 0,
             "authoring_enabled": authoring_enabled()}
+
+
+# --------------------------------------------------------------------------
+# Setup
+#
+# One screen an operator lands on before anything works, answering three
+# questions in order: can AID reach your data, where will code run, and what is
+# left to do. Every step is a button rather than a command to copy, because a
+# command in documentation goes stale and a button cannot.
+#
+# The steps are ordered and gated. `describe` costs several model calls per table and
+# is meaningless without a catalog, so it stays disabled until the catalog has
+# been built — a disabled button that says why is cheaper than a refund.
+# --------------------------------------------------------------------------
+
+
+class DescribeRequest(BaseModel):
+    tables: list[str] | None = None
+
+
+# The probe loop's own budget, read from the prompt that carries it, so the
+# cost the button quotes cannot drift from the cost the loop is allowed to spend.
+def _describe_turns() -> int:
+    from aid.prompts import get_prompt
+
+    return get_prompt("describe_table_probe").max_iterations or 4
+
+
+AUTHORING_OFF = ("Authoring is off. Start the server with AID_ENABLE_AUTHORING=1 to let this page do the work for you.")
+
+
+def _database_status() -> dict[str, Any]:
+    """Whether AID can see tables, and where it looked.
+
+    The schema is reported whether or not it worked. An empty result and a
+    wrong `AID_DB_SCHEMA` are the same screen otherwise, and that ambiguity is
+    the single most common way this setup fails.
+    """
+    from aid.db import PostgresConnector
+
+    try:
+        with PostgresConnector() as db:
+            tables = db.list_tables()
+            schema = db.source_schema
+    except Exception as exc:                                  # noqa: BLE001
+        return {"ok": False, "schema": None, "tables": 0,
+                "detail": f"{type(exc).__name__}: {str(exc)[:200]}"}
+
+    if not tables:
+        return {"ok": False, "schema": schema, "tables": 0,
+                "detail": f"connected, but no tables are readable in schema '{schema}'. "
+                          f"Set AID_DB_SCHEMA to the schema your tables are in, or grant "
+                          f"the connecting role SELECT on them."}
+    return {"ok": True, "schema": schema, "tables": len(tables), "detail": None}
+
+
+def _sandbox_status() -> dict[str, Any]:
+    """Where model-written code will execute, and whether it is ready."""
+    from aid.sandbox import DEFAULT_IMAGE, remote_url, sandbox_preflight
+
+    url = remote_url()
+    problems = sandbox_preflight()
+    return {
+        "ok": not problems,
+        "kind": "remote" if url else "docker",
+        "target": url or DEFAULT_IMAGE,
+        "detail": problems[0] if problems else None,
+    }
+
+
+@app.get("/api/admin/setup")
+def setup_status() -> dict[str, Any]:
+    """Everything the setup screen renders, in one call.
+
+    One endpoint rather than four so the steps cannot disagree with each other
+    between polls — a screen showing "catalog: done" beside "database: not
+    connected" would be describing two different moments.
+    """
+    from aid.catalog import load_catalog
+    from aid.jobs import registry
+    from aid.llm_settings import status as llm_status
+
+    DESCRIBE_TURNS = _describe_turns()
+
+    database = _database_status()
+    sandbox = _sandbox_status()
+    llm = llm_status()
+
+    catalog = load_catalog()
+    profiled = len(catalog.tables) if catalog else 0
+    undocumented = catalog.undocumented() if catalog else []
+    documented = profiled - len(undocumented)
+
+    drafts = (sorted(p.stem.replace("_draft_", "") for p in SEMANTICS_DIR.glob("_draft_*.yaml"))
+              if SEMANTICS_DIR.is_dir() else [])
+    watches = (sorted(p.stem for p in WATCH_DIR.glob("*.yaml") if not p.name.startswith("_"))
+               if WATCH_DIR.is_dir() else [])
+
+    # Every button's enabled/disabled state and its reason are decided HERE, not
+    # in the browser. A rule duplicated in TypeScript drifts from the one the
+    # endpoint enforces, and the visible half is the one that would be wrong.
+    steps = [
+        {
+            "id": "database",
+            "title": "Connect your database",
+            "done": database["ok"],
+            "summary": (f"{database['tables']} tables in schema '{database['schema']}'"
+                        if database["ok"] else "Not connected"),
+            "detail": database["detail"],
+            "action": None,          # credentials are set outside the browser
+            "hint": "Store the connection with `aid secrets add`. The password is "
+                    "encrypted at rest and never travels through this page.",
+        },
+        {
+            "id": "sandbox",
+            "title": "Choose where code runs",
+            "done": sandbox["ok"],
+            "summary": (("Remote executor" if sandbox["kind"] == "remote" else "Local Docker")
+                        + f" - {sandbox['target']}"),
+            "detail": sandbox["detail"],
+            "action": None,
+            "hint": "Set AID_SANDBOX_URL to run analysis on a remote executor instead "
+                    "of local Docker. Nothing about the isolation changes.",
+        },
+        {
+            "id": "model",
+            "title": "Connect a model",
+            "done": llm["key_set"] or not llm["key_required"],
+            "summary": (f"{llm['provider'] or 'no provider'} / {llm['model'] or 'no model'}"
+                        if llm["key_set"] or not llm["key_required"]
+                        else "No API key"),
+            "detail": llm.get("error") or (
+                None if llm["storable"] else
+                "No encryption key, so a key cannot be stored from this page. Run "
+                "`aid secrets init`, or set AID_LLM_API_KEY in the environment."),
+            # The form is rendered by the page; there is no one-click action
+            # here because a key has to be typed.
+            "action": None,
+            "hint": None,
+        },
+        {
+            "id": "catalog",
+            "title": "Profile your tables",
+            "done": profiled > 0,
+            "summary": f"{profiled} tables profiled" if profiled else "Not profiled yet",
+            "detail": None,
+            "action": {
+                "label": "Profile tables" if not profiled else "Re-profile",
+                "endpoint": "/api/admin/setup/catalog",
+                "enabled": database["ok"] and authoring_enabled(),
+                # None when the button is live. A reason left standing beside an
+                # enabled button is a claim the UI would have to know to ignore.
+                "disabled_reason": (
+                    "Connect a database first." if not database["ok"]
+                    else AUTHORING_OFF if not authoring_enabled() else None),
+                "cost": "Free — reads your schema and proves every join. No model is called.",
+            },
+        },
+        {
+            "id": "semantics",
+            "title": "Describe what a row means",
+            "done": profiled > 0 and not undocumented,
+            "summary": (f"{documented} of {profiled} tables documented"
+                        if profiled else "Waiting on the catalog"),
+            # Drafted-but-unpromoted is neither documented nor untouched, and a
+            # bare "0 of 9" next to "2 drafts waiting" reads as a contradiction.
+            "drafts": len(drafts),
+            # Plural by branch, not "(s)". And it names where to go: a warning
+            # about work waiting, on a page with no way to reach it, is a dead end.
+            "detail": (
+                f"{len(drafts)} draft{'' if len(drafts) == 1 else 's'} waiting for review "
+                f"on the Admin page — nothing is live until you promote it."
+                if drafts else None),
+            "action": {
+                "label": "Describe undocumented tables",
+                "endpoint": "/api/admin/setup/describe",
+                "enabled": bool(undocumented) and authoring_enabled(),
+                "disabled_reason": (
+                    "Profile your tables first." if not profiled
+                    else "Every table is already documented." if not undocumented
+                    else AUTHORING_OFF if not authoring_enabled() else None),
+                # A range, not a number: each table now gets a bounded probe
+                # loop before it is described, so the spend depends on how many
+                # turns the model actually uses. Stating the ceiling is the only
+                # honest version — the button must not understate what a click costs.
+                "cost": (f"{len(undocumented)} table(s), each explored then described "
+                         f"— up to {len(undocumented) * (DESCRIBE_TURNS + 1)} model calls."),
+            },
+        },
+        {
+            "id": "watch",
+            "title": "Ask a question",
+            "done": bool(watches),
+            "summary": (f"{len(watches)} watch(es) ready" if watches
+                        else "Nothing is being monitored yet"),
+            "detail": None,
+            "action": None,
+            "hint": "Write the question on the Watches page. Two model calls, and "
+                    "the draft is inert until you promote it.",
+        },
+    ]
+
+    return {
+        "database": database,
+        "sandbox": sandbox,
+        "llm": llm,
+        "authoring_enabled": authoring_enabled(),
+        "busy": [job.public() for job in registry.running()],
+        "steps": steps,
+        # The first step that is not done, so the screen can point at one thing
+        # instead of asking the operator to scan five cards for the red one.
+        "next_step": next((s["id"] for s in steps if not s["done"]), None),
+    }
+
+
+@app.post("/api/admin/setup/catalog", status_code=202,
+          dependencies=[Depends(require_authoring)])
+def setup_build_catalog() -> dict[str, Any]:
+    """Profile every table and prove every join. Free - no model is called."""
+    from aid.jobs import JobBusy, registry
+
+    database = _database_status()
+    if not database["ok"]:
+        raise HTTPException(status_code=409, detail={
+            "message": "the database is not readable, so there is nothing to profile",
+            "errors": [{"rule": "database", "message": database["detail"] or "not connected"}],
+        })
+
+    def work(job: Any) -> dict[str, Any]:
+        from aid.catalog import build_catalog, save_catalog
+        from aid.db import PostgresConnector
+
+        job.stage = "profiling tables"
+        with PostgresConnector() as conn:
+            catalog = build_catalog(
+                conn, on_progress=lambda t: setattr(job, "stage", f"profiling {t}"))
+        save_catalog(catalog)
+        return {
+            "tables": len(catalog.tables),
+            "undocumented": catalog.undocumented(),
+            "fanout_pairs": [{"left": j.left, "right": j.right, "key": j.key}
+                             for j in catalog.fanout_pairs()],
+        }
+
+    try:
+        job = registry.submit("catalog", work)
+    except JobBusy as busy:
+        raise HTTPException(status_code=409, detail=str(busy)) from busy
+    return job.public()
+
+
+@app.post("/api/admin/setup/describe", status_code=202,
+          dependencies=[Depends(require_authoring)])
+def setup_describe_tables(body: DescribeRequest | None = None) -> dict[str, Any]:
+    """Propose semantics for undocumented tables.
+
+    Each table is explored with read-only probe queries and then described, so
+    the spend is a bounded loop plus one call per table, not one call per table.
+
+    Writes `_draft_<table>.yaml`, which the loaders cannot see. Nothing becomes
+    live without a person promoting it - the same rule every other authoring
+    path here follows.
+    """
+    from aid.catalog import load_catalog
+    from aid.jobs import JobBusy, registry
+
+    catalog = load_catalog()
+    if catalog is None:
+        raise HTTPException(status_code=409, detail={
+            "message": "there is no catalog to describe; nothing was charged",
+            "errors": [{"rule": "catalog", "message": "profile your tables first"}],
+        })
+
+    targets = list(body.tables) if body and body.tables else catalog.undocumented()
+    unknown = [t for t in targets if catalog.table(t) is None]
+    if unknown:
+        raise HTTPException(status_code=422,
+                            detail=f"not in the catalog: {', '.join(sorted(unknown))}")
+    if not targets:
+        raise HTTPException(status_code=409, detail={
+            "message": "every table already has promoted semantics; nothing was charged",
+            "errors": [],
+        })
+
+    def work(job: Any) -> dict[str, Any]:
+        from aid.describe import describe_many, write_semantics_draft
+        from aid.llm import make_llm
+
+        job.stage = f"describing {len(targets)} table(s)"
+        results = list(describe_many(targets, catalog, make_llm(), workers=4))
+
+        written, failed, unknown_grain = [], [], []
+        for table, result, error in sorted(results, key=lambda r: r[0]):
+            if error is not None:
+                failed.append({"table": table, "error": f"{type(error).__name__}: {error}"})
+                continue
+            write_semantics_draft(result)
+            written.append(table)
+            # Not a failure: it means no proposed key survived testing against
+            # the real rows, and the table correctly stays unqueryable.
+            if not result.grain_known:
+                unknown_grain.append(table)
+
+        return {"drafted": written, "grain_unknown": unknown_grain, "failed": failed}
+
+    try:
+        job = registry.submit("describe", work)
+    except JobBusy as busy:
+        raise HTTPException(status_code=409, detail=str(busy)) from busy
+    return job.public()
+
+
+# --------------------------------------------------------------------------
+# The model connection
+#
+# Accepting an API key through an unauthenticated page is a real exposure, and
+# it is narrowed rather than waved through: the write needs authoring enabled
+# AND the UI header, the key is encrypted at rest under a key that is not
+# stored beside it, and it is never read back — only its length and its source.
+# --------------------------------------------------------------------------
+
+
+class LlmSettingsRequest(BaseModel):
+    provider: Literal["anthropic", "openai", "deepseek", "local"] | None = None
+    model: str | None = Field(default=None, max_length=200)
+    # "" means forget the stored key. Absent means leave it alone. Those are
+    # different operations and the UI needs both.
+    api_key: str | None = Field(default=None, max_length=500)
+    base_url: str | None = Field(default=None, max_length=500)
+
+
+@app.get("/api/admin/setup/llm")
+def llm_settings_status() -> dict[str, Any]:
+    """The model connection, without the key."""
+    from aid.llm import PROVIDER_DEFAULTS, PROVIDERS
+    from aid.llm_settings import status
+
+    return {
+        **status(),
+        "providers": list(PROVIDERS),
+        # So the form can prefill a sane model and base_url per provider rather
+        # than making the operator know them.
+        "defaults": PROVIDER_DEFAULTS,
+    }
+
+
+@app.post("/api/admin/setup/llm", dependencies=[Depends(require_authoring)])
+def save_llm_settings(body: LlmSettingsRequest) -> dict[str, Any]:
+    """Store the model connection. The key is encrypted before it touches disk."""
+    from aid.llm_settings import save
+    from aid.secrets import SecretsError
+
+    fields = body.model_dump(exclude_unset=True)
+    if not fields:
+        raise HTTPException(status_code=422, detail="nothing to save")
+
+    try:
+        return save(**fields)
+    except SecretsError as exc:
+        # 409, not 500: the request was fine and the server is fine — the
+        # deployment is missing an encryption key, and that is actionable.
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/admin/setup/llm/test", dependencies=[Depends(require_authoring)])
+def test_llm_settings() -> dict[str, Any]:
+    """Make one real, tiny call to the configured provider.
+
+    Every other check on this page reads configuration; this is the only one
+    that proves the key works. A key that is present, well-formed and rejected
+    looks identical to a good one until something spends nine calls finding out.
+    """
+    from aid.llm import LlmConfig, make_llm
+
+    try:
+        config = LlmConfig.from_env()
+    except ValueError as exc:
+        return {"ok": False, "detail": str(exc)}
+
+    if not config.model:
+        return {"ok": False, "detail": "no model is configured"}
+
+    class _Ping(BaseModel):
+        ok: bool
+
+    try:
+        make_llm(config).structured(
+            system="Reply with {\"ok\": true} and nothing else.",
+            user="ping", schema=_Ping, max_tokens=64,
+        )
+    except Exception as exc:                                  # noqa: BLE001
+        # The provider's own message is the useful part — "invalid api key" and
+        # "model not found" need different fixes and only it can tell them apart.
+        return {"ok": False, "provider": config.provider, "model": config.model,
+                "detail": f"{type(exc).__name__}: {str(exc)[:300]}"}
+
+    return {"ok": True, "provider": config.provider, "model": config.model,
+            "detail": "the provider answered"}

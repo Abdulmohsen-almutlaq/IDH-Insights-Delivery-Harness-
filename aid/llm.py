@@ -75,6 +75,21 @@ PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
 }
 
 
+
+def _stored_settings() -> dict:
+    """Settings saved through the UI, or `{}`.
+
+    Imported lazily and failure-tolerant on purpose: the model client must keep
+    working on an install that has no settings file, no encryption key, or a
+    file it cannot read. None of those are reasons to refuse to start.
+    """
+    try:
+        from aid.llm_settings import load
+
+        return load()
+    except Exception:                                    # noqa: BLE001
+        return {}
+
 @dataclass(frozen=True)
 class LlmConfig:
     provider: str  # anthropic | openai | deepseek | local
@@ -102,7 +117,15 @@ class LlmConfig:
     @classmethod
     def from_env(cls) -> "LlmConfig":
         _load_dotenv()
-        provider = os.environ.get("AID_LLM_PROVIDER", "anthropic").lower()
+        # Settings stored through the UI are a LOWER-priority source than the
+        # environment: an operator who exported AID_LLM_* said what they wanted
+        # and is not overruled by a file. See aid/llm_settings.py.
+        stored = _stored_settings()
+
+        def setting(name: str, fallback: str = "") -> str:
+            return (os.environ.get(f"AID_LLM_{name.upper()}") or "").strip()                 or str(stored.get(name) or "") or fallback
+
+        provider = (setting("provider") or "anthropic").lower()
         if provider not in PROVIDERS:
             raise ValueError(
                 f"AID_LLM_PROVIDER must be one of {'|'.join(PROVIDERS)}, got '{provider}'")
@@ -115,7 +138,7 @@ class LlmConfig:
         #             this tool_choice", so the forced-function path is
         #             unavailable unless thinking is explicitly disabled
         #   local     tools       — most servers implement forced calls fine
-        thinking = (os.environ.get("AID_LLM_THINKING") or "").lower()
+        thinking = setting("thinking").lower()
         if provider == "deepseek":
             default_mode = "tools" if thinking == "disabled" else "json_object"
         elif provider == "local":
@@ -125,13 +148,13 @@ class LlmConfig:
 
         return cls(
             provider=provider,
-            model=os.environ.get("AID_LLM_MODEL") or defaults.get("model", ""),
-            api_key=os.environ.get("AID_LLM_API_KEY") or None,
-            base_url=os.environ.get("AID_LLM_BASE_URL") or defaults.get("base_url"),
-            max_tokens=int(os.environ.get("AID_LLM_MAX_TOKENS", "4096")),
-            structured_mode=os.environ.get("AID_LLM_STRUCTURED_MODE") or default_mode,
-            thinking=os.environ.get("AID_LLM_THINKING") or None,
-            reasoning_effort=os.environ.get("AID_LLM_REASONING_EFFORT") or None,
+            model=setting("model") or defaults.get("model", ""),
+            api_key=setting("api_key") or None,
+            base_url=setting("base_url") or defaults.get("base_url"),
+            max_tokens=int(setting("max_tokens") or "4096"),
+            structured_mode=setting("structured_mode") or default_mode,
+            thinking=setting("thinking") or None,
+            reasoning_effort=setting("reasoning_effort") or None,
         )
 
 
@@ -444,7 +467,17 @@ class ScriptedLlm:
              handlers: dict[str, Callable[..., Any]], max_iterations: int) -> list[dict[str, Any]]:
         import json
 
-        key = "emit_finding" if any(t["name"] == "emit_finding" for t in tools) else "shape"
+        # Which canned script to replay. The answering stage is identified by
+        # its tool, which is unambiguous. The exploratory stages share a tool
+        # set, so they are told apart by the role line in their system text —
+        # ugly, but the alternative is widening the LlmClient port with a
+        # parameter that exists solely for a demo fixture.
+        if any(t["name"] == "emit_finding" for t in tools):
+            key = "emit_finding"
+        elif "second of three" in system:
+            key = "relational"
+        else:
+            key = "shape"
         script = self.loop_scripts.get(key, [])
         messages: list[dict[str, Any]] = [{"role": "user", "content": user}]
         trail: list[dict[str, Any]] = []

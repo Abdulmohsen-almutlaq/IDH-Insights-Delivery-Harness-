@@ -340,6 +340,82 @@ export interface Runnable {
   authoring_enabled: boolean
 }
 
+/**
+ * Setup — the screen an operator lands on before anything works.
+ *
+ * Every button's enabled state and the reason it is disabled come from the
+ * server, deliberately. Re-deciding "can this run yet" in TypeScript would give
+ * the rule two homes, and the visible one is the half that would be wrong.
+ */
+export interface SetupAction {
+  label: string
+  endpoint: string
+  enabled: boolean
+  /** Shown in place of the cost when the button is off. Never invented here. */
+  disabled_reason: string | null
+  /** What clicking it will spend. Model calls are money, so it is stated. */
+  cost: string
+}
+
+export interface SetupStep {
+  id: "database" | "sandbox" | "model" | "catalog" | "semantics" | "watch"
+  title: string
+  done: boolean
+  summary: string
+  detail: string | null
+  action: SetupAction | null
+  hint?: string
+}
+
+export interface SetupStatus {
+  database: { ok: boolean; schema: string | null; tables: number; detail: string | null }
+  sandbox: { ok: boolean; kind: "docker" | "remote"; target: string; detail: string | null }
+  llm: Omit<LlmStatus, "providers" | "defaults">
+  authoring_enabled: boolean
+  busy: Job[]
+  steps: SetupStep[]
+  /** The first unfinished step, so the page can point at one thing. */
+  next_step: SetupStep["id"] | null
+}
+
+export interface CatalogResult {
+  tables: number
+  undocumented: string[]
+  fanout_pairs: { left: string; right: string; key: string }[]
+}
+
+export interface DescribeResult {
+  drafted: string[]
+  grain_unknown: string[]
+  failed: { table: string; error: string }[]
+}
+
+export interface LlmStatus {
+  provider: string | null
+  model: string | null
+  base_url: string | null
+  key_set: boolean
+  /** Length only — enough to spot a truncated paste, not worth intercepting. */
+  key_length: number
+  /** Which source won. The environment beats the stored file, and saying so is
+   *  the only way "I set that env var and the page shows something else" is
+   *  explainable. */
+  key_source: "environment" | "stored" | null
+  key_required: boolean
+  /** False when there is no encryption key, so the form must not be offered. */
+  storable: boolean
+  error: string | null
+  providers: string[]
+  defaults: Record<string, { model?: string; base_url?: string }>
+}
+
+export interface LlmTestResult {
+  ok: boolean
+  provider?: string
+  model?: string
+  detail: string
+}
+
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(path);
   if (!res.ok) {
@@ -514,6 +590,18 @@ export const api = {
   authorWatch: (question: string, id?: string) =>
     post<Job>("/api/admin/watches", id ? { question, id } : { question }),
   job: (jobId: string) => get<Job>(`/api/admin/jobs/${encodeURIComponent(jobId)}`),
+  setup: () => get<SetupStatus>("/api/admin/setup"),
+  llm: () => get<LlmStatus>("/api/admin/setup/llm"),
+  saveLlm: (body: {
+    provider?: string
+    model?: string
+    api_key?: string
+    base_url?: string
+  }) => post<LlmStatus>("/api/admin/setup/llm", body),
+  testLlm: () => post<LlmTestResult>("/api/admin/setup/llm/test", {}),
+  buildCatalog: () => post<Job>("/api/admin/setup/catalog", {}),
+  describeTables: (tables?: string[]) =>
+    post<Job>("/api/admin/setup/describe", tables ? { tables } : {}),
 };
 
 /**

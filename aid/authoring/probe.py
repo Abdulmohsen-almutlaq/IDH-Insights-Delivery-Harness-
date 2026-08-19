@@ -193,7 +193,7 @@ def _relative_changes(rows: Iterable[tuple[Any, Any, float]]) -> list[float]:
 
 def probe_measure(conn: Any, table: str, measure: str, time_column: str, *,
                   dimension: str | None = None, period: str = DEFAULT_PERIOD,
-                  schema: str = "public") -> MeasureProbe:
+                  schema: str | None = None) -> MeasureProbe:
     """Aggregate the measure by period (and dimension) and describe the result.
 
     One query, not two. The absolute distribution and the volatility
@@ -202,6 +202,13 @@ def probe_measure(conn: Any, table: str, measure: str, time_column: str, *,
     and would double the cost of a step that runs on every click.
     """
     from psycopg import sql
+
+    from aid.db import source_schema_from_env
+
+    # None rather than "public": the probe qualifies the table itself, so a
+    # default that ignores AID_DB_SCHEMA would look in a schema the rest of
+    # the system does not read.
+    schema = schema or source_schema_from_env()
 
     if period not in PERIOD_SQL:
         raise ValueError(f"period must be one of {sorted(PERIOD_SQL)}, got {period!r}")

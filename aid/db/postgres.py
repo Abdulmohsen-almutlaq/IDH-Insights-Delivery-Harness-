@@ -29,6 +29,7 @@ Optimizations applied on extraction:
 
 from __future__ import annotations
 
+import io
 import os
 from pathlib import Path
 from typing import Any
@@ -58,8 +59,47 @@ DEFAULT_STATEMENT_TIMEOUT = "30s"
 # which on a dropped packet can be minutes with nothing on screen.
 DEFAULT_CONNECT_TIMEOUT = "10"
 
+# Where the source tables live. `public` is Postgres' own default and is right
+# for the bundled demo, but a warehouse rarely uses it — dbt, Fivetran and
+# friends all land data in a named schema.
+DEFAULT_SOURCE_SCHEMA = "public"
 
-def harden_dsn(dsn: str) -> str:
+
+def source_schema_from_env() -> str:
+    """The schema holding the tables to analyse.
+
+    Read in one place — `PostgresConnector.__init__` — and passed down from
+    there. Resolving it independently in `harden_dsn` would let an explicit
+    `source_schema=` argument introspect one schema while the connection's
+    `search_path` pointed at another, which is the same split-brain this
+    setting exists to remove.
+    """
+    return (os.environ.get("AID_DB_SCHEMA") or "").strip() or DEFAULT_SOURCE_SCHEMA
+
+
+def _quoted_schema(name: str) -> str:
+    """Quote a schema name for `search_path`.
+
+    Unquoted, Postgres case-folds it: a `search_path` of `Analytics` resolves to
+    `analytics`. Introspection would then read one schema — `information_schema`
+    compares the text and does not fold — while unqualified analysis SQL read
+    another, and both would succeed. Two schemas holding same-named tables is
+    exactly how that ends in numbers from the wrong one.
+
+    libpq splits `options` on whitespace and treats backslash as an escape, so a
+    name containing either cannot survive the round trip. That is a config error
+    worth stating rather than mangling.
+    """
+    if any(c.isspace() for c in name) or "\\" in name:
+        raise ValueError(
+            f"schema name {name!r} contains whitespace or a backslash. Postgres "
+            f"allows it, but it cannot be passed through the libpq connection "
+            f"`options` string. Qualify the tables differently, or rename the schema."
+        )
+    return '"' + name.replace('"', '""') + '"'
+
+
+def harden_dsn(dsn: str, search_path: str | None = None) -> str:
     """Apply the guards that must live on the client, not on the server.
 
     Three of them, each filling a hole that only opens once the database is
@@ -75,6 +115,11 @@ def harden_dsn(dsn: str) -> str:
       plaintext when the server declines TLS. Over the internet that is a
       credential and a table of company data in the clear.
     * **connect_timeout** — so an unreachable host is an error, not a hang.
+
+    `search_path` is the fourth, and it is not a guard: the analysis SQL names
+    tables unqualified, so a source schema that is not on the path resolves to
+    nothing. It is passed in rather than read from the environment here, so the
+    schema this connection searches is always the one its connector introspects.
 
     Anything already stated in the DSN wins, always. The point is to fill
     absences, never to overrule a deliberate choice — a customer who must use
@@ -106,7 +151,19 @@ def harden_dsn(dsn: str) -> str:
     # An explicit statement_timeout in `options` is the caller's decision and is
     # left alone; appending a second `-c` would silently win by being last.
     if timeout and "statement_timeout" not in options:
-        params["options"] = f"{options} -c statement_timeout={timeout}".strip()
+        options = f"{options} -c statement_timeout={timeout}".strip()
+
+    # `, public` deliberately kept on the tail: extensions, types and helper
+    # functions habitually live there even when no table does, and dropping it
+    # breaks them for every schema except public itself.
+    if search_path and "search_path" not in options:
+        wanted = _quoted_schema(search_path)
+        if search_path != DEFAULT_SOURCE_SCHEMA:
+            wanted = f"{wanted},{DEFAULT_SOURCE_SCHEMA}"
+        options = f"{options} -c search_path={wanted}".strip()
+
+    if options:
+        params["options"] = options
 
     return make_conninfo(**params)
 
@@ -194,10 +251,12 @@ class PostgresConnector:
     """Implements the DbConnector protocol against a Postgres instance."""
 
     def __init__(self, dsn: str | None = None, scratch_schema: str = "aid_scratch",
-                 source_schema: str = "public"):
+                 source_schema: str | None = None):
         self.dsn = dsn or os.environ.get("AID_DB_DSN", DEFAULT_DSN)
         self.scratch_schema = scratch_schema
-        self.source_schema = source_schema
+        # None means "whatever AID_DB_SCHEMA says"; an explicit argument is a
+        # caller who knows better and is not overruled by the environment.
+        self.source_schema = source_schema or source_schema_from_env()
         self._conn: psycopg.Connection | None = None
 
     # -- connection ---------------------------------------------------------
@@ -209,7 +268,8 @@ class PostgresConnector:
             # stays the string the caller passed. It is what error messages and
             # the run manifest describe, and reporting a DSN nobody wrote sends
             # a reader hunting for a config file that does not exist.
-            self._conn = psycopg.connect(harden_dsn(self.dsn), autocommit=True)
+            self._conn = psycopg.connect(
+                harden_dsn(self.dsn, search_path=self.source_schema), autocommit=True)
         return self._conn
 
     def close(self) -> None:
@@ -258,9 +318,18 @@ class PostgresConnector:
             columns = [
                 {"name": c, "type": t, "nullable": n == "YES"} for c, t, n in cur.fetchall()
             ]
+            # Not `to_regclass('schema.table')`: that argument is parsed as an
+            # SQL identifier, so an unquoted mixed-case schema folds to
+            # lowercase and resolves to NULL — an unexplained `approx_rows: None`
+            # rather than an error. Joining the catalogs compares the text.
             cur.execute(
-                "SELECT reltuples::bigint FROM pg_class WHERE oid = to_regclass(%s)",
-                (f"{self.source_schema}.{name}",),
+                """
+                SELECT c.reltuples::bigint
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = %s AND c.relname = %s
+                """,
+                (self.source_schema, name),
             )
             row = cur.fetchone()
             approx_rows = int(row[0]) if row and row[0] and row[0] > 0 else None
@@ -306,14 +375,37 @@ class PostgresConnector:
         """
         return _ident(view_name, self.scratch_schema)
 
-    def extract_to_parquet(self, view_name: str, dest: Path, max_rows: int) -> int:
-        """Stream the view to Parquet. Returns rows written.
+    def extract_to_bytes(self, view_name: str, max_rows: int) -> tuple[bytes, int]:
+        """Select the view into Parquet bytes. Returns (bytes, rows written).
 
-        This is the airgap boundary. A server-side cursor keeps the result set
-        in Postgres and pulls it in batches, so peak memory is one batch rather
-        than the whole result.
+        This is the airgap boundary, and it is the only method the run path
+        uses: the extract is never written to disk, so there is no path to hand
+        back. `extract_to_parquet` below is the same call with a file on the
+        end, kept for tooling that genuinely wants a file.
+        """
+        buffer = io.BytesIO()
+        written = self._extract_to_sink(view_name, buffer, max_rows)
+        return buffer.getvalue(), written
+
+    def extract_to_parquet(self, view_name: str, dest: Path, max_rows: int) -> int:
+        """Same extract, spilled to `dest`. Returns rows written.
+
+        Not on the run path — a run holds its extract in memory. This exists
+        for the local dev sandbox, which executes real subprocesses and so
+        needs a real file, and for tests that assert on Parquet output.
         """
         dest.parent.mkdir(parents=True, exist_ok=True)
+        with dest.open("wb") as fh:
+            return self._extract_to_sink(view_name, fh, max_rows)
+
+    def _extract_to_sink(self, view_name: str, sink: Any, max_rows: int) -> int:
+        """Stream the view into any writable binary sink. Returns rows written.
+
+        A server-side cursor keeps the result set in Postgres and pulls it in
+        batches, so peak memory during the read is one batch. The finished
+        Parquet is another matter: an in-memory extract is resident in full,
+        which is what `max_extract_rows` is now also protecting.
+        """
         written = 0
         writer: pq.ParquetWriter | None = None
 
@@ -346,7 +438,7 @@ class PostgresConnector:
                         data[name] = [convert(v) for v in values] if convert else values
                     batch = pa.RecordBatch.from_pydict(data, schema=schema)
                     if writer is None:
-                        writer = pq.ParquetWriter(dest, schema, compression="zstd")
+                        writer = pq.ParquetWriter(sink, schema, compression="zstd")
                     writer.write_batch(batch)
                     written += len(rows)
             finally:
@@ -354,11 +446,11 @@ class PostgresConnector:
                     writer.close()
 
         if writer is None:
-            # Empty result: still write a valid, schema-bearing Parquet file so
-            # downstream nodes read an empty frame with the right columns rather
-            # than crashing on a missing path.
+            # Empty result: still emit valid, schema-bearing Parquet so downstream
+            # nodes read an empty frame with the right columns rather than
+            # crashing on zero bytes.
             pq.write_table(pa.table({f.name: pa.array([], type=f.type) for f in schema},
-                                    schema=schema), dest, compression="zstd")
+                                    schema=schema), sink, compression="zstd")
 
         return written
 
@@ -400,7 +492,7 @@ class ReadOnlyPostgresConnector(PostgresConnector):
     # at all.
     INLINE_SCHEMA = "inline"
 
-    def __init__(self, dsn: str | None = None, source_schema: str = "public"):
+    def __init__(self, dsn: str | None = None, source_schema: str | None = None):
         super().__init__(dsn=dsn, scratch_schema=self.INLINE_SCHEMA,
                          source_schema=source_schema)
         self._inline: dict[str, str] = {}

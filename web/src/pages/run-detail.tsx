@@ -4,6 +4,7 @@ import { ArrowLeft, Check, FileCode2, TriangleAlert, X } from "lucide-react"
 
 import { api, formatCost, formatTokens, type Finding, type Invariant } from "@/lib/api"
 import { useAsync } from "@/lib/hooks"
+import { cn } from "@/lib/utils"
 import { StatusBadge } from "@/components/status-badge"
 import { ErrorState, LoadingRows } from "@/components/states"
 import { EvidenceSheet } from "@/components/evidence-sheet"
@@ -104,6 +105,65 @@ function InvariantRow({ inv }: { inv: Invariant }) {
   )
 }
 
+/**
+ * Compact a count for display.
+ *
+ * A stat tile is read at a glance, and `1,284,392` is not glanceable — the eye
+ * has to count digit groups to place the magnitude. The exact figure is on the
+ * run record for anyone who needs it.
+ */
+function compact(n: number | null | undefined): string {
+  if (n == null) return "—"
+  return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 })
+    .format(n)
+}
+
+/**
+ * One headline number.
+ *
+ * Two details that look like nitpicks and are not:
+ *
+ * - **Proportional figures, not `tabular-nums`.** Tabular gives every digit the
+ *   width of a zero, which is right for a column that must align vertically and
+ *   wrong here — at this size `121` visibly gaps. These four tiles sit side by
+ *   side, not stacked, so nothing needs to align.
+ * - **Sans, not mono.** The mono face read as "this is a code artifact". It is a
+ *   headline figure.
+ */
+function StatTile({
+  label,
+  value,
+  status,
+  note,
+}: {
+  label: string
+  value: string
+  status?: "bad"
+  note?: string
+}) {
+  return (
+    <div className="rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 flex items-baseline gap-1.5">
+        <span
+          className={cn(
+            "text-2xl font-semibold",
+            status === "bad" && "text-rose-600 dark:text-rose-400",
+          )}
+        >
+          {value}
+        </span>
+        {note ? (
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-rose-600 dark:text-rose-400">
+            <TriangleAlert className="size-3" aria-hidden />
+            {note}
+          </span>
+        ) : null}
+      </dd>
+    </div>
+  )
+}
+
 export function RunDetailPage() {
   const { runId = "" } = useParams()
   const { data, error, loading } = useAsync(() => api.run(runId), [runId])
@@ -116,7 +176,7 @@ export function RunDetailPage() {
   const failures = data.invariants.filter((i) => !i.passed)
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div className="space-y-3">
         <Button
           variant="ghost"
@@ -131,14 +191,14 @@ export function RunDetailPage() {
 
         <div className="flex flex-wrap items-center gap-3">
           <StatusBadge status={data.status} />
-          <h1 className="text-xl font-semibold tracking-tight">{data.watch_id ?? data.run_id}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{data.watch_id ?? data.run_id}</h1>
         </div>
         {data.question && <p className="max-w-3xl text-muted-foreground">{data.question}</p>}
       </div>
 
       {/* Why the run ended the way it did — stated before any numbers. */}
       {data.status === "inconclusive" && (
-        <div className="flex gap-3 rounded-lg border border-amber-600/30 bg-amber-600/10 p-4 text-sm">
+        <div className="flex gap-3 rounded-xl bg-amber-500/5 p-4 text-sm ring-1 ring-amber-500/30">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
           <div>
             <p className="font-medium">The question was not answered</p>
@@ -150,7 +210,7 @@ export function RunDetailPage() {
         </div>
       )}
       {data.status === "withheld" && (
-        <div className="flex gap-3 rounded-lg border border-rose-600/30 bg-rose-600/10 p-4 text-sm">
+        <div className="flex gap-3 rounded-xl bg-destructive/5 p-4 text-sm ring-1 ring-destructive/30">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-rose-600" aria-hidden />
           <div>
             <p className="font-medium">Findings withheld — nothing verified them</p>
@@ -159,18 +219,18 @@ export function RunDetailPage() {
         </div>
       )}
 
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-4">
-        {[
-          ["Scripts", String(data.script_count)],
-          ["Invariant failures", data.invariant_failures == null ? "—" : String(data.invariant_failures)],
-          ["Extract rows", data.extract?.rows?.toLocaleString() ?? "—"],
-          ["Cost", formatCost(data.cost_usd)],
-        ].map(([label, value]) => (
-          <div key={label} className="bg-card px-4 py-3">
-            <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="mt-0.5 font-mono text-lg tabular-nums">{value}</dd>
-          </div>
-        ))}
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <StatTile label="Scripts" value={compact(data.script_count)} />
+        <StatTile
+          label="Invariant failures"
+          value={data.invariant_failures == null ? "—" : compact(data.invariant_failures)}
+          // Status is never carried by colour alone — the icon and the word
+          // "failed" are what a colourblind or greyscale reader gets.
+          status={data.invariant_failures ? "bad" : undefined}
+          note={data.invariant_failures ? "failed" : undefined}
+        />
+        <StatTile label="Extract rows" value={compact(data.extract?.rows)} />
+        <StatTile label="Cost" value={formatCost(data.cost_usd)} />
       </dl>
 
       <Tabs defaultValue="findings">
@@ -189,7 +249,7 @@ export function RunDetailPage() {
 
         <TabsContent value="findings" className="space-y-4 pt-4">
           {data.findings.length === 0 ? (
-            <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+            <p className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">
               No findings were emitted in this run.
             </p>
           ) : (
@@ -223,7 +283,7 @@ export function RunDetailPage() {
             <button
               key={s.n}
               onClick={() => setEvidence(s.script_id)}
-              className="flex w-full items-start gap-3 rounded-lg border bg-card p-3 text-left transition-colors hover:border-foreground/20 hover:bg-accent/40"
+              className="flex w-full items-start gap-3 rounded-xl bg-card p-4 text-left ring-1 ring-foreground/10 transition-all hover:bg-accent/40 hover:ring-foreground/20"
             >
               {s.exit_code === 0 ? (
                 <Check className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-label="ok" />
@@ -286,7 +346,7 @@ export function RunDetailPage() {
           {data.brief ? (
             <BriefView markdown={data.brief} />
           ) : (
-            <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+            <p className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">
               This run produced no brief.
             </p>
           )}

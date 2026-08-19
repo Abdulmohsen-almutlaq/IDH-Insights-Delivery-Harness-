@@ -5,6 +5,7 @@ import { Link } from "react-router-dom"
 import { api, type TableSemantics } from "@/lib/api"
 import { useAsync } from "@/lib/hooks"
 import { EmptyState, ErrorState, LoadingRows } from "@/components/states"
+import { PageHeader } from "@/components/page-header"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 
 /**
@@ -92,36 +93,33 @@ export function TablesPage() {
   const { data, error, loading } = useAsync(() => api.tables())
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Semantics</h1>
-        <p className="text-sm text-muted-foreground">
-          What one row of each table actually is. Schema says <code>revenue: DOUBLE</code>; this says
-          whether summing it double-counts — the difference between a correct number and a
-          confidently wrong one.
-        </p>
-        <p className="mt-1 text-xs text-muted-foreground">
+    <div className="space-y-8">
+      <PageHeader
+        title="Semantics"
+        description={
+          <>
+            What one row of each table actually is. Schema says <code>revenue: DOUBLE</code>; this
+            says whether summing it double-counts — the difference between a correct number and a
+            confidently wrong one.
+          </>
+        }
+      >
+        <p className="max-w-[65ch] text-xs leading-relaxed text-muted-foreground">
           Promoted files only. Drafts are inert until renamed, so they are in the review queue under{" "}
           <Link to="/admin" className="underline underline-offset-2 hover:text-foreground">
             Admin
           </Link>
           , not here.
         </p>
-      </div>
+      </PageHeader>
 
       {loading && <LoadingRows rows={3} />}
       {error && <ErrorState error={error} />}
       {data?.length === 0 && (
         <EmptyState
-          title="No semantics declared"
-          hint={
-            <>
-              Generate them with{" "}
-              <code className="rounded bg-muted px-1 py-0.5 text-xs">aid catalog describe</code>,
-              then review and promote each draft under Admin. Nothing is queryable until a table's
-              grain is declared and proven.
-            </>
-          }
+          title="No table is queryable yet"
+          hint="AID will not query a table until it knows what one row of it means. That is what stops two tables at different grains from silently doubling every number."
+          action={{ to: "/setup", label: "Describe your tables" }}
         />
       )}
 

@@ -2,6 +2,7 @@ import { api } from "@/lib/api"
 import { useAsync } from "@/lib/hooks"
 import { useHealth } from "@/lib/health"
 import { EmptyState, ErrorState, LoadingRows } from "@/components/states"
+import { PageHeader } from "@/components/page-header"
 import { FloorReview } from "@/components/floor-review"
 import { RunWatch } from "@/components/run-watch"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -11,18 +12,21 @@ export function WatchesPage() {
   const { authoringEnabled: enabled } = useHealth()
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Watches</h1>
-        <p className="text-sm text-muted-foreground">
-          One declarative question each. Materiality and suppression are what stop a scheduled scan
-          from becoming noise.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        title="Watches"
+        description="One declarative question each. Materiality and suppression are what stop a scheduled scan from becoming noise."
+      />
 
       {loading && <LoadingRows rows={2} />}
       {error && <ErrorState error={error} />}
-      {data?.length === 0 && <EmptyState title="No watches declared" />}
+      {data?.length === 0 && (
+        <EmptyState
+          title="Nothing is being monitored yet"
+          hint="A watch is one question, asked on a schedule. Tables have to be described before one can be written."
+          action={{ to: "/setup", label: "Open setup" }}
+        />
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         {data?.map((w) => (

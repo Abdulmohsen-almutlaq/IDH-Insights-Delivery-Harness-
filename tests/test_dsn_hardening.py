@@ -151,3 +151,109 @@ def test_the_connector_keeps_the_dsn_it_was_given():
 
     original = "postgresql://u:p@warehouse.example.com/analytics"
     assert PostgresConnector(dsn=original).dsn == original
+
+
+# --------------------------------------------------------------------------
+# search_path — the source schema
+# --------------------------------------------------------------------------
+
+
+def test_no_search_path_is_sent_when_none_is_asked_for():
+    """`harden_dsn` fills absences it was told about. A caller that names no
+    schema is not silently given one."""
+    assert "search_path" not in _hardened("postgresql://u:p@remote/db").get("options", "")
+
+
+def test_public_alone_is_sent_without_a_redundant_tail():
+    assert '-c search_path="public"' in \
+        conninfo_to_dict(harden_dsn("postgresql://u:p@remote/db",
+                                    search_path="public"))["options"]
+
+
+def test_a_named_schema_keeps_public_on_the_tail():
+    """Extensions, types and helper functions habitually live in `public` even
+    when no table does; dropping it breaks them for every other schema."""
+    options = conninfo_to_dict(
+        harden_dsn("postgresql://u:p@remote/db", search_path="analytics"))["options"]
+    assert '-c search_path="analytics",public' in options
+
+
+def test_a_search_path_stated_in_the_dsn_is_not_overruled():
+    """Same rule as every other guard here: fill absences, never overrule a
+    deliberate choice."""
+    options = conninfo_to_dict(harden_dsn(
+        "postgresql://u:p@remote/db?options=-c%20search_path%3Dwarehouse",
+        search_path="analytics"))["options"]
+    assert "search_path=warehouse" in options
+    assert "analytics" not in options
+
+
+def test_the_timeout_and_the_search_path_coexist():
+    options = conninfo_to_dict(
+        harden_dsn("postgresql://u:p@remote/db", search_path="dbt_prod"))["options"]
+    assert f"statement_timeout={DEFAULT_STATEMENT_TIMEOUT}" in options
+    assert 'search_path="dbt_prod",public' in options
+
+
+# --------------------------------------------------------------------------
+# where the connector gets its schema from
+# --------------------------------------------------------------------------
+
+
+def test_the_connector_reads_the_schema_from_the_environment(monkeypatch):
+    from aid.db.postgres import PostgresConnector
+
+    monkeypatch.setenv("AID_DB_SCHEMA", "analytics")
+    assert PostgresConnector().source_schema == "analytics"
+
+
+def test_an_unset_schema_falls_back_to_public(monkeypatch):
+    from aid.db.postgres import DEFAULT_SOURCE_SCHEMA, PostgresConnector
+
+    monkeypatch.delenv("AID_DB_SCHEMA", raising=False)
+    assert PostgresConnector().source_schema == DEFAULT_SOURCE_SCHEMA
+
+
+def test_an_explicit_schema_beats_the_environment(monkeypatch):
+    """The regression test for a split brain: if the environment could overrule
+    the argument, `list_tables()` would introspect one schema while the
+    connection's search_path pointed at another."""
+    from aid.db.postgres import PostgresConnector
+
+    monkeypatch.setenv("AID_DB_SCHEMA", "analytics")
+    assert PostgresConnector(source_schema="staging").source_schema == "staging"
+
+
+def test_the_connector_searches_the_schema_it_introspects(monkeypatch):
+    """The two must not be resolved independently — that is the bug this
+    setting exists to remove."""
+    from aid.db.postgres import PostgresConnector
+
+    monkeypatch.setenv("AID_DB_SCHEMA", "analytics")
+    db = PostgresConnector(dsn="postgresql://u:p@remote/db", source_schema="staging")
+    options = conninfo_to_dict(
+        harden_dsn(db.dsn, search_path=db.source_schema))["options"]
+    assert 'search_path="staging",public' in options
+
+
+def test_the_readonly_connector_takes_the_same_schema(monkeypatch):
+    from aid.db.postgres import ReadOnlyPostgresConnector
+
+    monkeypatch.setenv("AID_DB_SCHEMA", "analytics")
+    assert ReadOnlyPostgresConnector().source_schema == "analytics"
+
+
+def test_a_mixed_case_schema_is_quoted():
+    """Unquoted, Postgres folds `Analytics` to `analytics`. Introspection reads
+    the text and does not fold, so the connector would then describe one schema
+    and query another — silently, and successfully."""
+    options = conninfo_to_dict(
+        harden_dsn("postgresql://u:p@remote/db", search_path="Analytics"))["options"]
+    assert '-c search_path="Analytics",public' in options
+
+
+def test_a_schema_name_that_cannot_survive_the_options_string_is_refused():
+    """libpq splits `options` on whitespace. Mangling it silently would be the
+    same class of failure as the case-folding above."""
+    with pytest.raises(ValueError, match="whitespace or a backslash"):
+        harden_dsn("postgresql://u:p@remote/db", search_path="my schema")

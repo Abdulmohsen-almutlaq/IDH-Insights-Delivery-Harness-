@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -253,6 +254,33 @@ class DockerSandbox:
 
     # -- internals ---------------------------------------------------------
 
+
+    def _host_path(self, path: Path) -> str:
+        """The path the HOST daemon will see for a directory this process sees.
+
+        Normally the same string. It differs in exactly one deployment: the
+        executor (`aid.sandbox.server`) runs inside a container and asks the
+        host's daemon to start sandbox containers. `-v` is resolved by that
+        daemon, on the host — so a path that is real inside the executor is
+        meaningless to it, and the mount silently comes up empty. That is the
+        failure this translates away.
+
+        Both variables must be set, and they name the two ends of one bind
+        mount the executor itself was started with.
+        """
+        resolved = path.resolve()
+        inside = os.environ.get("AID_SANDBOX_CONTAINER_ROOT")
+        outside = os.environ.get("AID_SANDBOX_HOST_ROOT")
+        if not (inside and outside):
+            return str(resolved)
+        try:
+            relative = resolved.relative_to(inside)
+        except ValueError:
+            # Outside the shared mount: untranslatable, and guessing would
+            # produce a path that exists on neither side.
+            return str(resolved)
+        return outside.rstrip("/\\") + "/" + relative.as_posix()
+
     def _create_command(self) -> list[str]:
         """Start the run's container.
 
@@ -281,12 +309,12 @@ class DockerSandbox:
             # --- filesystem ------------------------------------------------
             # The extract is read-only. A script that tries to mutate its own
             # input fails loudly rather than corrupting the audit trail.
-            "-v", f"{self.extract_path.resolve()}:{CONTAINER_EXTRACT}:ro",
+            "-v", f"{self._host_path(self.extract_path)}:{CONTAINER_EXTRACT}:ro",
             # The whole scripts directory, read-only. Bind mounts are live, so
             # a script written on the host after the container started is
             # visible immediately — no per-script mount needed.
-            "-v", f"{self.scripts_dir.resolve()}:{CONTAINER_SCRIPTS}:ro",
-            "-v", f"{self.artifacts_dir.resolve()}:{CONTAINER_ARTIFACTS}",
+            "-v", f"{self._host_path(self.scripts_dir)}:{CONTAINER_SCRIPTS}:ro",
+            "-v", f"{self._host_path(self.artifacts_dir)}:{CONTAINER_ARTIFACTS}",
             # /tmp must be writable for matplotlib config and any scratch file.
             "--tmpfs", f"/tmp:rw,noexec,nosuid,size={lim.tmpfs_size}",
             # --- no credentials reach the container ------------------------
