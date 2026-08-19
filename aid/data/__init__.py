@@ -24,7 +24,7 @@ from aid import workspace
 
 DATA_DIR = Path(__file__).parent
 SEMANTICS_DIR = workspace.semantics_dir()
-OVERVIEW_PATH = DATA_DIR / "overview.yaml"
+OVERVIEW_PATH = workspace.overview_path()
 JOINS_PATH = DATA_DIR / "joins.yaml"
 
 

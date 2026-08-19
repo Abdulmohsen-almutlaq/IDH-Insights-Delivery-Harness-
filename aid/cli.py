@@ -557,6 +557,47 @@ def catalog_build() -> None:
                       f"{', '.join(cat.orphan_semantics)}")
 
 
+@catalog_app.command("overview")
+def catalog_overview(
+    force: bool = typer.Option(False, "--force",
+                              help="Overwrite an existing overview."),
+) -> None:
+    """Write the database's orientation note, from the built catalog.
+
+    One model call, reused by every table description afterwards. The note is
+    ORIENTATION — unproven, never citable, and it loses every disagreement with
+    a semantics file or a proven join. It exists so a later agent reading
+    `payment_installments, integer, 0..24` knows a customer chose that number.
+
+    Refuses to overwrite by default. A hand-written overview is the better one:
+    the traps are the valuable part, and a model can only infer traps the
+    schema makes visible.
+    """
+    from aid.catalog import load_catalog
+    from aid.data import OVERVIEW_PATH
+    from aid.llm import make_llm
+    from aid.overview import generate_overview, write_overview
+
+    cat = load_catalog()
+    if cat is None:
+        err.print("no catalog. Run: aid catalog build")
+        raise typer.Exit(1)
+
+    if OVERVIEW_PATH.exists() and not force:
+        err.print(f"{OVERVIEW_PATH.name} already exists. Edit it in the admin UI, or "
+                  f"pass --force to regenerate and lose what is there.")
+        raise typer.Exit(1)
+
+    with console.status("[dim]writing the overview…[/]"):
+        overview = generate_overview(cat, make_llm())
+    path = write_overview(overview)
+
+    console.print(f"{OK}  overview -> [bold]{path.relative_to(REPO)}[/]")
+    console.print(f"[dim]{len(overview.known_traps)} trap(s) recorded · "
+                  f"{len(overview.table_roles)} table role(s)[/]")
+    console.print("[dim]review it — it is orientation, and nothing in it was proven[/]")
+
+
 @catalog_app.command("show")
 def catalog_show(table_name: str = typer.Argument(..., help="Table to inspect.")) -> None:
     """Everything proven about one table."""

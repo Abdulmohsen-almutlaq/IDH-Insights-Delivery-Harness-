@@ -999,6 +999,59 @@ class DraftText(BaseModel):
     text: str = Field(max_length=MAX_DRAFT_BYTES)
 
 
+# --------------------------------------------------------------------------
+# the database overview
+# --------------------------------------------------------------------------
+
+
+@app.get("/api/admin/database-overview")
+def read_database_overview() -> dict[str, Any]:
+    """The workspace's orientation note, as text.
+
+    Text rather than the parsed object: the file carries comments explaining
+    that nothing in it is evidence, and round-tripping through YAML would drop
+    exactly the warning a hand-editor most needs to see.
+    """
+    from aid.overview import overview_path, overview_text
+
+    text = overview_text()
+    return {
+        "text": text,
+        "exists": bool(text.strip()),
+        "path": str(overview_path()),
+        # Named so the UI can say what writing this improves, rather than
+        # presenting an empty box with no argument for filling it in.
+        "used_by": ["plan_extract", "describe_table", "describe_table_probe"],
+    }
+
+
+@app.put("/api/admin/database-overview", dependencies=[Depends(require_authoring)])
+def write_database_overview(body: DraftText) -> dict[str, Any]:
+    """Save a hand-written overview.
+
+    Refuses unparseable YAML and nothing else. This file is orientation: it is
+    read by prompts, never by a gate, so there is no schema for it to violate
+    and no downstream check it can fail. Validating it harder would be
+    inventing rules to enforce.
+
+    What is NOT allowed is text nothing can load — that would strand the file
+    and silently remove the orientation from every prompt that reads it.
+    """
+    from aid.overview import write_overview_text
+
+    try:
+        loaded = yaml.safe_load(body.text)
+    except yaml.YAMLError as exc:
+        raise HTTPException(status_code=422, detail=f"not valid YAML: {exc}") from exc
+    if body.text.strip() and not isinstance(loaded, dict):
+        raise HTTPException(
+            status_code=422,
+            detail=f"expected a mapping at the top level, got {type(loaded).__name__}")
+
+    path = write_overview_text(body.text)
+    return {"text": body.text, "exists": bool(body.text.strip()), "path": str(path)}
+
+
 def _draft_path(kind: str, name: str) -> Path:
     """Resolve a draft file from a *name*, never from a caller-supplied path.
 

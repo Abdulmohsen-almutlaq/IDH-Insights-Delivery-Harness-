@@ -51,6 +51,7 @@ DEFAULT_RUNS = REPO / "runs"
 DEFAULT_WATCHES = REPO / "watches"
 DEFAULT_CATALOG = REPO / "catalog"
 DEFAULT_SEMANTICS = REPO / "aid" / "data" / "semantics"
+DEFAULT_OVERVIEW = REPO / "aid" / "data" / "overview.yaml"
 
 
 class WorkspaceError(ValueError):
@@ -119,12 +120,25 @@ def catalog_path(profile: str | None = None) -> Path:
     return (DEFAULT_CATALOG if base is None else base / "catalog") / "schema.json"
 
 
+def overview_path(profile: str | None = None) -> Path:
+    """This workspace's orientation note.
+
+    Scoped like every other artifact here, and for the same reason: it
+    describes ONE database. Left unscoped it lived inside the package, so the
+    first project to write one would have shipped its own domain to every other
+    project as though it were a fact about theirs.
+    """
+    base = root(profile)
+    return DEFAULT_OVERVIEW if base is None else base / "overview.yaml"
+
+
 def all_paths(profile: str | None = None) -> dict[str, Path]:
     return {
         "runs": runs_dir(profile),
         "watches": watches_dir(profile),
         "semantics": semantics_dir(profile),
         "catalog": catalog_path(profile),
+        "overview": overview_path(profile),
     }
 
 
@@ -136,7 +150,9 @@ def ensure(profile: str | None = None) -> dict[str, Path]:
     """
     paths = all_paths(profile)
     for name, path in paths.items():
-        (path.parent if name == "catalog" else path).mkdir(parents=True, exist_ok=True)
+        # `catalog` and `overview` name a FILE; the rest name a directory.
+        parent = name in {"catalog", "overview"}
+        (path.parent if parent else path).mkdir(parents=True, exist_ok=True)
     return paths
 
 

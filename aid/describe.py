@@ -481,12 +481,19 @@ def _table_context(conn: Any, profile: TableProfile, catalog: Catalog) -> dict[s
     the sample read for no reason and — worse — could show the loop and the
     proposal two different samples of the same table.
     """
+    from aid.overview import overview_for_prompt
+
     return {
         "table_name": profile.name,
         "row_count": f"{profile.row_count:,}",
         "columns": _columns_block(profile),
         "sample_rows": _sample_block(conn, profile.name, [c.name for c in profile.columns]),
         "neighbours": _neighbours_block(profile, catalog),
+        # What the database is FOR. The columns say `payment_installments,
+        # integer, 0..24`; only this says a customer chose that number. It is
+        # the difference between the model guessing and the model knowing, on
+        # exactly the fields that still need a human.
+        "overview": overview_for_prompt(),
     }
 
 

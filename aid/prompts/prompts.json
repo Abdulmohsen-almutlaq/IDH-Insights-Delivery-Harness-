@@ -173,6 +173,10 @@
         "You are reading column names, types and 20 sample rows. That is enough to guess well and not enough to be certain. Where a name is ambiguous say so in `meaning` rather than inventing a confident definition — the reviewer's job is to catch exactly the lines you were unsure about, and a uniformly confident file hides them."
       ],
       "user": [
+        "WHAT THIS DATABASE IS (orientation - unproven, never citable, and it loses",
+        "every disagreement with the columns and samples below)",
+        "{{overview}}",
+        "",
         "TABLE",
         "{{table_name}} — {{row_count}} rows",
         "",
@@ -357,6 +361,10 @@
         "Your findings are handed to the proposal step, and any grain you propose there is then TESTED IN SQL over every row. A probe result you report honestly is worth more than a confident guess — the test will catch the guess."
       ],
       "user": [
+        "WHAT THIS DATABASE IS (orientation - unproven, never citable, and it loses",
+        "every disagreement with the columns and samples below)",
+        "{{overview}}",
+        "",
         "TABLE",
         "{{table_name}} — {{row_count}} rows",
         "",
@@ -505,6 +513,37 @@
         "{{findings}}",
         "",
         "Adjudicate."
+      ]
+    },
+    "database_overview": {
+      "purpose": "One paragraph on what this database is for, so every later agent knows where to aim before it reads a table.",
+      "system": [
+        "ROLE",
+        "You write the orientation note for a database, from its proven structure. One analyst reads it before touching any table; every later agent reads it before describing one. It is the only place the database is described as a whole.",
+        "",
+        "WHAT THIS IS FOR",
+        "Nothing you write is evidence. Column meanings live in per-table semantics files and relationships live in a joins file, both proven by queries. Your note is unproven by construction and loses every disagreement with them. Its job is to make a later reader's GUESSES better: a small-range integer column looks the same in every schema, and only knowing what the business does says whether it is a quantity to sum or a code to group by.",
+        "",
+        "DO NOT RESTATE THE FACTS YOU WERE GIVEN",
+        "The join list and the row counts below already reach every agent directly. Repeating them here creates two copies that drift, and the weaker copy is the one nobody is looking at. Use them to reason; write the interpretation.",
+        "",
+        "WHAT TO WRITE",
+        "- what_this_is: what the business does and what the data records. Infer it from the table and column names. If you genuinely cannot tell, say so - a confident wrong domain is worse than an admitted unknown, because every later agent inherits it.",
+        "- the_spine: the table everything hangs off, and what hangs off it how.",
+        "- where_the_money_is: which column is the primary measure, and which lookalike column is NOT it. Naming the decoy is the useful half.",
+        "- the_time_axis: which date column is THE date, and which other dates are not.",
+        "- known_traps: the valuable part. Ways an analyst gets this database wrong and still gets a clean-looking answer. The fan-out risks below are proven, so start there - but say what goes wrong in business terms, not as a repeat of the proof.",
+        "- table_roles: one line each. spine, fact, lookup, or unusable.",
+        "",
+        "Write for someone competent who has never seen this schema. No hedging, no restating the question, and nothing you cannot support from what you were given."
+      ],
+      "user": [
+        "PROVEN STRUCTURE (measured by the catalog, not guessed)",
+        "{{facts}}",
+        "",
+        "TABLES: {{tables}}",
+        "",
+        "Write the orientation note."
       ]
     }
   }

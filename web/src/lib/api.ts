@@ -545,6 +545,17 @@ async function send<T>(path: string, body: unknown, method: "POST" | "PUT"): Pro
 
 const post = <T,>(path: string, body: unknown) => send<T>(path, body, "POST")
 
+/** The workspace's orientation note. Text, not a parsed object: the file's
+ *  comments carry the rule that nothing in it is evidence, and a reader
+ *  editing it needs that in front of them. */
+export interface DatabaseOverview {
+  text: string
+  exists: boolean
+  path: string
+  /** Prompts that read it — so the UI can say what filling this in improves. */
+  used_by: string[]
+}
+
 export const api = {
   runs: () => get<RunSummary[]>("/api/runs"),
   run: (id: string) => get<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
@@ -553,6 +564,9 @@ export const api = {
   watches: () => get<Watch[]>("/api/watches"),
   tables: () => get<TableSemantics[]>("/api/tables"),
   admin: () => get<AdminOverview>("/api/admin/overview"),
+  databaseOverview: () => get<DatabaseOverview>("/api/admin/database-overview"),
+  saveDatabaseOverview: (text: string) =>
+    send<DatabaseOverview>("/api/admin/database-overview", { text }, "PUT"),
   draft: (kind: DraftKind, name: string) =>
     get<DraftFile>(`/api/admin/drafts/${kind}/${encodeURIComponent(name)}`),
   review: (kind: DraftKind, name: string) =>

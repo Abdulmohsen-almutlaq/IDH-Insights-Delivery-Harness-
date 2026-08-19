@@ -26,6 +26,7 @@ import { useAsync } from "@/lib/hooks"
 import { useHealth } from "@/lib/health"
 import { Button } from "@/components/ui/button"
 import { CommandHint } from "@/components/command-hint"
+import { DatabaseOverviewEditor } from "@/components/database-overview"
 import { DraftEditor } from "@/components/draft-editor"
 import { JoinGraph } from "@/components/join-graph"
 import { WatchComposer } from "@/components/watch-composer"
@@ -552,6 +553,11 @@ export function AdminPage() {
               href="#floors"
             />
           </section>
+
+          {/* Placed above the review queue on purpose. Everything below is
+              reviewing what a model produced; this is the one input only a
+              person can give, and it makes every later review shorter. */}
+          <DatabaseOverviewEditor enabled={enabled} />
 
           <CatalogFreshness catalog={data.catalog} />
           <div id="floors" className="scroll-mt-20">
