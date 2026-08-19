@@ -15,6 +15,11 @@ runs/
 *.parquet
 !fixtures/*.parquet
 
+# Source data for the demo dataset. Public and downloadable, ~164MB, and
+# `scripts/seed_olist.py` loads it from here — so tracking it would put a
+# permanent copy in every clone to save a download that is already scripted.
+data/raw/
+
 .env
 .DS_Store
 
