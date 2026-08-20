@@ -489,9 +489,9 @@ def _table_context(conn: Any, profile: TableProfile, catalog: Catalog) -> dict[s
         "columns": _columns_block(profile),
         "sample_rows": _sample_block(conn, profile.name, [c.name for c in profile.columns]),
         "neighbours": _neighbours_block(profile, catalog),
-        # What the database is FOR. The columns say `payment_installments,
-        # integer, 0..24`; only this says a customer chose that number. It is
-        # the difference between the model guessing and the model knowing, on
+        # What the database is FOR. The columns give a name, a type and a
+        # range; only this says what the business does with them. It is the
+        # difference between the model guessing and the model knowing, on
         # exactly the fields that still need a human.
         "overview": overview_for_prompt(),
     }

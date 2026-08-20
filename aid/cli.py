@@ -566,8 +566,9 @@ def catalog_overview(
 
     One model call, reused by every table description afterwards. The note is
     ORIENTATION — unproven, never citable, and it loses every disagreement with
-    a semantics file or a proven join. It exists so a later agent reading
-    `payment_installments, integer, 0..24` knows a customer chose that number.
+    a semantics file or a proven join. It exists because a small-range integer
+    column looks the same in every schema, and only knowing what the business
+    does says whether it is a quantity to sum or a code to group by.
 
     Refuses to overwrite by default. A hand-written overview is the better one:
     the traps are the valuable part, and a model can only infer traps the

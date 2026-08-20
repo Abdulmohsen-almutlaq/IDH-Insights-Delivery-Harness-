@@ -20,7 +20,7 @@ you, and both will treat it as ground truth about the data.
    aggregate one row can move is an aggregate that will move for a reason nobody
    wants.
 3. **Zeros and negatives that should not exist**, kept separate from nulls. A
-   zero price and a missing price are different bugs with different owners.
+   recorded zero and an absent value are different bugs with different owners.
 4. **Missingness pattern, not rate.** The harness already gave you the rate.
    What it cannot tell you is whether the nulls cluster in one period or one
    segment — which is the difference between a known gap and a broken pipeline.

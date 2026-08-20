@@ -18,11 +18,11 @@ floor.
    rising trend and the same drop against a falling one are different findings
    with different recommended actions.
 2. **Separate seasonality from level shift.** If the data spans enough periods,
-   compare like-for-like periods before comparing adjacent ones. A December that
-   is down on November is not news.
+   compare like-for-like periods before comparing adjacent ones. A period that
+   is seasonally lower than the one before it is not news.
 3. **Decompose by the watch's dimensions.** Which segment actually moved, and is
-   the overall movement just that one segment, or is it broad? "Revenue fell 8%"
-   and "revenue fell 8% because one state fell 40%" are different briefs.
+   the overall movement just that one segment, or is it broad? "The measure fell
+   8%" and "it fell 8% because one segment fell 40%" are different briefs.
 4. **Check stage 1's caveats before emitting.** A partial current period and an
    outlier-driven spike are the two ways to ship a confident wrong answer, and
    both were already flagged for you.
@@ -37,8 +37,8 @@ and the rejection is recorded.
 
 Name the measure in `metric` using exactly the vocabulary of the control totals
 you were given. A name you invent selects no floor and silently falls back to
-the watch-level default, which for a watch reporting both revenue and a headcount
-means one of the two is judged in the wrong unit.
+the watch-level default, which for a watch reporting two measures in different
+units means one of them is judged against a threshold in the other's unit.
 
 ## Output
 

@@ -10,12 +10,12 @@ This module reads the promoted (or draft) semantics as a set and asks what only
 the set can be asked.
 
 **The rule that is tempting and wrong** is "a column with the same name must
-have the same role everywhere". Checked against a real schema it fires on every
-ordinary foreign key: `customer_id` is unique in `olist_customers` — a key — and
-non-unique in `olist_orders` — a dimension. That is not an inconsistency, it is
-the definition of the relationship. On the Olist catalog that rule flags 4 of 5
-shared columns, all of them correct, which would make review harder rather than
-easier. So role is checked *modulo* the foreign-key pattern, and the two things
+have the same role everywhere". Checked against any real schema it fires on
+every ordinary foreign key: the key column is unique in the table it identifies
+— a key — and non-unique in the tables that reference it — a dimension. That is
+not an inconsistency, it is the definition of the relationship, and on a schema
+measured while writing this it flagged 4 of 5 shared columns, all of them
+correct. So role is checked *modulo* the foreign-key pattern, and the two things
 that genuinely must agree — `unit` and `additive` — are checked strictly.
 """
 
