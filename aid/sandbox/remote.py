@@ -39,7 +39,7 @@ import urllib.error
 import urllib.request
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urljoin
 
 from aid.contracts import ScriptRecord
@@ -60,6 +60,12 @@ POST   {base}/v1/sessions/{id}/exec    {"entry": "007.py", "files": {name: text}
 DELETE {base}/v1/sessions/{id}      -> 204
 GET    {base}/v1/health             -> {"ok": true, "image": "...", "limits": {...}}
 
+Optional, and the only call that is not part of running an analysis:
+
+POST   {base}/v1/build              -> 202 {"build_id": "...", "state": "running"}
+GET    {base}/v1/build/{id}         -> {"state": "running|done|failed",
+                                        "detail": null, "log_tail": "..."}
+
 The executor must apply the same guarantees DockerSandbox does: no network, a
 read-only root filesystem, a non-root user, memory/CPU/PID caps, and a wall
 clock that kills the process. `exit_code` 124 means the wall clock fired.
@@ -73,6 +79,11 @@ NETWORK_SLACK_S = 15
 # An artifact is a chart or a small table, not a dataset. A malicious or broken
 # executor must not be able to fill the host's disk through the response body.
 MAX_ARTIFACT_BYTES = 32 * 1024 * 1024
+
+# How long to wait on a sandbox image build before giving up on WATCHING it. The
+# executor's own ceiling is what actually stops a wedged build; this only bounds
+# the poll, so it is deliberately longer than a cold build of scipy and sklearn.
+BUILD_WAIT_S = 1800.0
 
 
 class SandboxUnreachable(RuntimeError):
@@ -101,6 +112,66 @@ def remote_health(base_url: str | None = None, token: str | None = None,
         raise ValueError("no sandbox URL: set AID_SANDBOX_URL or pass base_url")
     probe = _Transport(url, token, ca_bundle)
     return probe.request("GET", "/v1/health", timeout=10.0) or {}
+
+
+def remote_build(base_url: str | None = None, token: str | None = None,
+                 ca_bundle: str | None = None, *, poll_s: float = 3.0,
+                 timeout_s: float = BUILD_WAIT_S,
+                 on_stage: Callable[[str], None] | None = None) -> dict[str, Any]:
+    """Build the sandbox image ON THE EXECUTOR, and wait for it to finish.
+
+    The executor answers `202` and builds on its own thread, so this polls
+    rather than holding one long request open — a cold build is minutes, and a
+    connection dropped in the middle of one would lose sight of work that is
+    still running.
+
+    Raises `SandboxUnreachable` if the build fails or the executor never
+    finishes it. A failed build is not a partial success: the image either
+    exists afterwards or it does not.
+    """
+    url = (base_url or remote_url() or "").rstrip("/")
+    if not url:
+        raise ValueError("no sandbox URL: set AID_SANDBOX_URL or pass base_url")
+
+    http = _Transport(url, token, ca_bundle)
+    try:
+        started = http.json("POST", "/v1/build", {}, timeout=30.0) or {}
+    except SandboxUnreachable as exc:
+        if "HTTP 404" in str(exc):
+            # An executor from before this endpoint existed. The image it needs
+            # can still be built by hand, so say which thing is out of date.
+            raise SandboxUnreachable(
+                f"the executor at {url} has no /v1/build — it is running an image from "
+                f"before this endpoint existed. Rebuild it with `docker compose build "
+                f"sandbox`, or run `aid build` on the executor's host."
+            ) from exc
+        raise
+
+    build_id = started.get("build_id")
+    if not build_id:
+        raise SandboxUnreachable(f"the executor at {url} did not return a build id: {started}")
+
+    deadline = time.monotonic() + timeout_s
+    state = dict(started)
+    while state.get("state") == "running":
+        if time.monotonic() > deadline:
+            raise SandboxUnreachable(
+                f"the build on {url} was still running after {timeout_s:.0f}s; it may yet "
+                f"finish — poll /v1/build/{build_id}")
+        if on_stage:
+            on_stage(f"building {state.get('image') or 'the sandbox image'} on {url}")
+        time.sleep(poll_s)
+        state = http.request("GET", f"/v1/build/{build_id}", timeout=15.0) or {}
+
+    if state.get("state") != "done":
+        tail = (state.get("log_tail") or "").strip().splitlines()[-3:]
+        detail = state.get("detail") or "the executor did not say why"
+        raise SandboxUnreachable(
+            "the sandbox image build failed on the executor: " + detail
+            + (f" — {' / '.join(tail)}" if tail else ""))
+
+    return {"ok": True, "image": state.get("image"), "where": url,
+            "log_tail": state.get("log_tail") or ""}
 
 
 class _Transport:

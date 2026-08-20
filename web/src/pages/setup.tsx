@@ -21,8 +21,11 @@
  * Two rules the page follows besides:
  *
  * - **A step is a button, not a command to copy.** A command in a UI goes stale
- *   the moment a flag changes. The two steps with no button — the database and
- *   the sandbox — are the two that would need a credential, and they say so.
+ *   the moment a flag changes. The one step with no button — the database — is
+ *   the one that needs a credential, and it says so. The sandbox step earns its
+ *   button only when something is actually buildable from where the API runs;
+ *   in the compose deployment the API holds no Docker socket by design, so the
+ *   server sends the reason instead and the button stays off.
  * - **Money is stated before it is spent.** Describe explores each table with
  *   probe queries and then describes it, so the cost is a bounded loop plus one
  *   call per table. The card states the ceiling before the click; the server
@@ -124,11 +127,12 @@ export function SetupPage() {
   }, [job, reload])
 
   const start = useCallback(async (step: SetupStep) => {
+    if (!step.action) return
     setFailed(null)
     try {
-      const started =
-        step.id === "catalog" ? await api.buildCatalog() : await api.describeTables()
-      setJob(started)
+      // The server decides which endpoint a step's button calls; this page only
+      // presses it. See `api.setupAction`.
+      setJob(await api.setupAction(step.action.endpoint))
     } catch (e) {
       if (e instanceof ApiError && e.refusal) {
         setFailed(e.refusal.errors.map((d) => d.message).join(" · ") || e.refusal.message)
@@ -366,7 +370,14 @@ function BlockedRow({ step, index }: { step: SetupStep; index: number }) {
 function JobBanner({ job, onDismiss }: { job: Job; onDismiss: () => void }) {
   const running = job.state === "running"
   const result = job.result as
-    | { tables?: number; drafted?: string[]; grain_unknown?: string[]; failed?: unknown[] }
+    | {
+        tables?: number
+        drafted?: string[]
+        grain_unknown?: string[]
+        failed?: unknown[]
+        image?: string
+        where?: string
+      }
     | null
 
   return (
@@ -389,6 +400,12 @@ function JobBanner({ job, onDismiss }: { job: Job; onDismiss: () => void }) {
             <p className="font-medium">Done.</p>
             {result?.tables !== undefined ? (
               <p className="text-xs text-muted-foreground">{result.tables} tables profiled.</p>
+            ) : null}
+            {result?.image ? (
+              <p className="text-xs text-muted-foreground">
+                {result.image} built on {result.where}. Analysis code runs there — with no
+                network — and nowhere else.
+              </p>
             ) : null}
             {result?.drafted ? (
               <p className="text-xs leading-relaxed text-muted-foreground">

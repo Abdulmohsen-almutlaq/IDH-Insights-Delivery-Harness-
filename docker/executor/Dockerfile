@@ -19,6 +19,10 @@ WORKDIR /app
 # psycopg or an LLM client.
 COPY pyproject.toml README.md ./
 COPY aid ./aid
+# The sandbox image's build context, so `POST /v1/build` has something to build.
+# Without it that endpoint exists and immediately fails, which is worse than not
+# offering it — so `_run_build` checks for this directory and names this file.
+COPY docker/sandbox ./docker/sandbox
 RUN pip install --no-cache-dir pydantic pyyaml \
  && rm -rf /root/.cache
 

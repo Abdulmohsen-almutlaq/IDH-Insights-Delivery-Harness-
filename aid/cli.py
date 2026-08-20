@@ -493,11 +493,19 @@ def down(volumes: bool = typer.Option(False, "--volumes", help="Also delete the 
 
 @app.command()
 def build() -> None:
-    """Build the pinned sandbox image."""
-    from aid.sandbox import DEFAULT_IMAGE
+    """Build the pinned sandbox image, wherever this deployment runs code."""
+    from aid.sandbox import provision_image, remote_url
 
-    rc = subprocess.run(["docker", "build", "-t", DEFAULT_IMAGE, "docker/sandbox"], cwd=REPO)
-    raise typer.Exit(rc.returncode)
+    # Follows AID_SANDBOX_URL rather than always building here. Building the
+    # image on this host while runs execute on an executor is the failure this
+    # avoids: the build succeeds, and the setup screen still says missing.
+    target = remote_url()
+    console.print(f"building in {'the executor at ' + target if target else 'local Docker'}…")
+    try:
+        result = provision_image(on_stage=lambda stage: console.print(f"  {stage}"))
+    except Exception as exc:                                  # noqa: BLE001
+        err.print(str(exc)); raise typer.Exit(1)
+    console.print(f"[green]{result['image']} ready[/] on {result['where']}")
 
 
 # --------------------------------------------------------------------------
@@ -564,7 +572,8 @@ def catalog_overview(
 ) -> None:
     """Write the database's orientation note, from the built catalog.
 
-    One model call, reused by every table description afterwards. The note is
+    One model call per table, each refining the last; the result is reused by
+    every table description afterwards. The note is
     ORIENTATION — unproven, never citable, and it loses every disagreement with
     a semantics file or a proven join. It exists because a small-range integer
     column looks the same in every schema, and only knowing what the business

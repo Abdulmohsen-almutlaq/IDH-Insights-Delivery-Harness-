@@ -9,9 +9,10 @@ another's.
 **What is enforced here, and why only this.** Two things actually reach a
 customer's deployment and change what it does:
 
-* **Model-facing text** — `prompts.json` and the skill files. A domain example
-  in there is read by the model as context about the database in front of it,
-  and a model told the wrong domain guesses worse on every field.
+* **Model-facing text** — `aid/prompts/prompts/*.json` and the skill files. A
+  domain example in there is read by the model as context about the database
+  in front of it, and a model told the wrong domain guesses worse on every
+  field.
 * **Per-database artifact paths** — anything describing ONE database has to go
   through `aid/workspace.py`. A fixed path inside the package ships the first
   project's catalog, semantics or orientation note to every project after it.
@@ -45,7 +46,8 @@ FORBIDDEN = re.compile(
 
 def _model_facing() -> list[Path]:
     """Every file whose text is sent to a model as context."""
-    return sorted(PACKAGE.glob("skills/**/*.md")) + [PACKAGE / "prompts" / "prompts.json"]
+    return sorted(PACKAGE.glob("skills/**/*.md")) + sorted(
+        PACKAGE.glob("prompts/prompts/*.json"))
 
 
 @pytest.mark.parametrize("path", _model_facing(), ids=lambda p: str(p.relative_to(REPO)))
@@ -62,11 +64,11 @@ def test_no_model_facing_text_names_one_projects_data(path: Path):
 def test_every_prompt_renders_without_assuming_a_domain():
     """A prompt that hardcodes a schema still renders — which is exactly why
     this needs a check rather than being caught by a broken run."""
-    data = json.loads((PACKAGE / "prompts" / "prompts.json").read_text(encoding="utf-8"))
-    for name, spec in data["prompts"].items():
+    for path in sorted(PACKAGE.glob("prompts/prompts/*.json")):
+        spec = json.loads(path.read_text(encoding="utf-8"))
         text = "\n".join(spec["system"]) + "\n".join(spec["user"])
         hits = FORBIDDEN.findall(text)
-        assert not hits, f"prompt {name!r} names a specific dataset: {sorted(set(hits))}"
+        assert not hits, f"prompt {path.stem!r} names a specific dataset: {sorted(set(hits))}"
 
 
 # --------------------------------------------------------------------------

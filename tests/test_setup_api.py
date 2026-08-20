@@ -62,14 +62,33 @@ def test_the_schema_is_named_whether_or_not_it_worked(client):
         assert database["detail"]
 
 
-def test_the_credential_steps_offer_no_button(client):
-    """A database password and a sandbox token must not travel through an
-    unauthenticated page. Those two steps say what to do instead."""
+def test_the_database_step_offers_no_button(client):
+    """A database password must not travel through an unauthenticated page, so
+    that step says what to do instead of offering to do it."""
+    step = _step(client.get("/api/admin/setup").json(), "database")
+    assert step["action"] is None
+    assert step["hint"]
+
+
+def test_the_sandbox_step_offers_a_button_only_when_something_is_missing(client):
+    """Ready means nothing to press.
+
+    The sandbox step is the one that changed: it used to be button-less on the
+    grounds that it needs a credential, which was never true — it needs an
+    image, and building one is exactly the kind of thing a button is for. What
+    it must not do is offer to build an image that already exists.
+    """
     payload = client.get("/api/admin/setup").json()
-    for step_id in ("database", "sandbox"):
-        step = _step(payload, step_id)
+    step = _step(payload, "sandbox")
+    assert step["hint"]
+
+    if payload["sandbox"]["ok"]:
         assert step["action"] is None
-        assert step["hint"]
+    else:
+        assert step["action"]["endpoint"] == "/api/admin/setup/sandbox"
+        # Either it can be built from here, or the page is told why not. A
+        # third state — a live button that could only fail — is the bug.
+        assert payload["sandbox"]["buildable"] or payload["sandbox"]["blocked_reason"]
 
 
 # --------------------------------------------------------------------------
@@ -168,3 +187,74 @@ def test_with_no_url_the_sandbox_is_local_docker(monkeypatch):
     import aid.api
 
     assert TestClient(aid.api.app).get("/api/admin/setup").json()["sandbox"]["kind"] == "docker"
+
+
+# --------------------------------------------------------------------------
+# building the sandbox image from the UI
+# --------------------------------------------------------------------------
+
+
+def test_an_unreachable_executor_disables_the_build_button(monkeypatch):
+    """The one shape that must never ship: a live button that could only fail.
+
+    Nothing is listening on port 9, so the image cannot be built there from
+    here. The button goes off and the reason names the executor.
+    """
+    monkeypatch.setenv("AID_SANDBOX_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("AID_ENABLE_AUTHORING", "1")
+    import aid.api
+
+    payload = TestClient(aid.api.app).get("/api/admin/setup").json()
+    assert payload["sandbox"]["buildable"] is False
+    action = _step(payload, "sandbox")["action"]
+    assert action["enabled"] is False
+    assert "127.0.0.1:9" in action["disabled_reason"]
+
+
+def test_the_build_endpoint_refuses_when_nothing_can_build(monkeypatch):
+    """The endpoint enforces what the button displays. A screen saying "off"
+    beside an endpoint that accepts is the drift these tests exist to catch."""
+    monkeypatch.setenv("AID_SANDBOX_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("AID_ENABLE_AUTHORING", "1")
+    import aid.api
+
+    response = TestClient(aid.api.app).post("/api/admin/setup/sandbox",
+                                            headers={"X-AID-Authoring": "1"})
+    assert response.status_code == 409
+    assert "127.0.0.1:9" in str(response.json()["detail"])
+
+
+def test_the_build_endpoint_is_refused_without_authoring(client):
+    """Same guard as every other write. It spends no model credits, but it does
+    start a build on a host, and this API has no authentication."""
+    assert client.post("/api/admin/setup/sandbox").status_code in (403, 404)
+
+
+def test_building_when_already_built_is_refused_rather_than_repeated(monkeypatch):
+    monkeypatch.setenv("AID_ENABLE_AUTHORING", "1")
+    monkeypatch.delenv("AID_SANDBOX_URL", raising=False)
+    import aid.api
+
+    monkeypatch.setattr(aid.api, "_sandbox_status", lambda: {
+        "ok": True, "kind": "docker", "target": "aid-sandbox:1",
+        "detail": None, "buildable": True, "blocked_reason": None})
+
+    response = TestClient(aid.api.app).post("/api/admin/setup/sandbox",
+                                            headers={"X-AID-Authoring": "1"})
+    assert response.status_code == 409
+    assert "already" in str(response.json()["detail"])
+
+
+def test_a_buildable_sandbox_offers_an_enabled_button_with_no_stale_reason(monkeypatch):
+    monkeypatch.setenv("AID_ENABLE_AUTHORING", "1")
+    import aid.api
+
+    monkeypatch.setattr(aid.api, "_sandbox_status", lambda: {
+        "ok": False, "kind": "docker", "target": "aid-sandbox:1",
+        "detail": "the sandbox image aid-sandbox:1 is missing",
+        "buildable": True, "blocked_reason": None})
+
+    action = _step(TestClient(aid.api.app).get("/api/admin/setup").json(), "sandbox")["action"]
+    assert action["enabled"] is True
+    assert action["disabled_reason"] is None
+    assert "No model is called" in action["cost"]

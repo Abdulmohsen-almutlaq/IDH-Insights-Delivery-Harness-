@@ -14,6 +14,7 @@ from aid.sandbox.docker import (
 from aid.sandbox.remote import (
     RemoteSandbox,
     SandboxUnreachable,
+    remote_build,
     remote_health,
     remote_url,
 )
@@ -29,6 +30,8 @@ __all__ = [
     "docker_available",
     "image_exists",
     "make_sandbox",
+    "provision_image",
+    "remote_build",
     "remote_health",
     "remote_url",
     "sandbox_preflight",
@@ -49,6 +52,38 @@ def make_sandbox(extract_path: Path, scripts_dir: Path, artifacts_dir: Path):
                              artifacts_dir=artifacts_dir)
     return DockerSandbox(extract_path=extract_path, scripts_dir=scripts_dir,
                          artifacts_dir=artifacts_dir)
+
+
+def provision_image(on_stage=None) -> dict:
+    """Make the sandbox image exist, wherever this deployment runs code.
+
+    The same switch `make_sandbox` uses, for the same reason: "where does
+    model-written code run" has one answer per deployment, and building the
+    image somewhere other than where it will be used produces a green setup
+    screen and a run that still cannot start.
+
+    Free — no model is called. Slow — a cold build downloads the whole
+    scientific stack.
+    """
+    url = remote_url()
+    if url:
+        return remote_build(on_stage=on_stage)
+
+    if not docker_available():
+        raise RuntimeError(
+            "the Docker daemon is not reachable from this process, so the sandbox image "
+            "cannot be built here — start Docker Desktop and run `aid build`, or point "
+            "AID_SANDBOX_URL at an executor that can build it")
+
+    if on_stage:
+        on_stage(f"building {DEFAULT_IMAGE} in local Docker")
+    build_image()
+
+    # Verified rather than assumed: `build_image` raises on a non-zero exit, but
+    # a tag that is somehow still absent afterwards must not be reported as done.
+    if not image_exists(DEFAULT_IMAGE):
+        raise RuntimeError(f"the build reported success but {DEFAULT_IMAGE} is not present")
+    return {"ok": True, "image": DEFAULT_IMAGE, "where": "local docker"}
 
 
 def sandbox_preflight() -> list[str]:

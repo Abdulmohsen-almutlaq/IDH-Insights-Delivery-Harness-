@@ -1705,17 +1705,64 @@ def _database_status() -> dict[str, Any]:
 
 
 def _sandbox_status() -> dict[str, Any]:
-    """Where model-written code will execute, and whether it is ready."""
-    from aid.sandbox import DEFAULT_IMAGE, remote_url, sandbox_preflight
+    """Where model-written code will execute, whether it is ready, and — when it
+    is not — whether this process can do anything about it.
+
+    `buildable` is the distinction the setup screen needs and `sandbox_preflight`
+    does not draw. "The image was never built" is one button away; "there is no
+    Docker here at all" is not, and in the compose deployment it never will be:
+    the API container deliberately holds no Docker socket, which is why the
+    executor exists. A button offered in that state could only ever fail.
+    """
+    from aid.sandbox import (
+        DEFAULT_IMAGE,
+        SandboxUnreachable,
+        docker_available,
+        remote_health,
+        remote_url,
+        sandbox_preflight,
+    )
 
     url = remote_url()
     problems = sandbox_preflight()
-    return {
+    status = {
         "ok": not problems,
         "kind": "remote" if url else "docker",
         "target": url or DEFAULT_IMAGE,
         "detail": problems[0] if problems else None,
+        "buildable": False,
+        "blocked_reason": None,
     }
+    if status["ok"]:
+        return status
+
+    if url:
+        try:
+            reply = remote_health() or {}
+        except (SandboxUnreachable, ValueError) as exc:
+            status["blocked_reason"] = (
+                f"The executor at {url} is not answering, so nothing can be built there: "
+                f"{str(exc)[:160]}")
+            return status
+        # An executor that cannot reach its own Docker socket cannot build
+        # either, and saying "click to build" would be a lie about a machine
+        # this process has no other control over.
+        status["buildable"] = bool(reply.get("buildable", reply.get("ok")))
+        if not status["buildable"]:
+            status["blocked_reason"] = (
+                f"The executor at {url} cannot reach its Docker socket, so it cannot build "
+                f"the image. Fix it on that host.")
+        return status
+
+    if not docker_available():
+        status["blocked_reason"] = (
+            "Docker is not reachable from the API process. In the bundled compose "
+            "deployment that is by design — the API holds no Docker socket — so set "
+            "AID_SANDBOX_URL to the executor, or run `aid build` on the host.")
+        return status
+
+    status["buildable"] = True
+    return status
 
 
 @app.get("/api/admin/setup")
@@ -1768,7 +1815,18 @@ def setup_status() -> dict[str, Any]:
             "summary": (("Remote executor" if sandbox["kind"] == "remote" else "Local Docker")
                         + f" - {sandbox['target']}"),
             "detail": sandbox["detail"],
-            "action": None,
+            # A button only when there is something to press it for. Ready, and
+            # the hint below is the useful thing to say instead.
+            "action": None if sandbox["ok"] else {
+                "label": "Build the sandbox image",
+                "endpoint": "/api/admin/setup/sandbox",
+                "enabled": sandbox["buildable"] and authoring_enabled(),
+                "disabled_reason": (
+                    sandbox["blocked_reason"] if not sandbox["buildable"]
+                    else AUTHORING_OFF if not authoring_enabled() else None),
+                "cost": "Free — builds a pinned Python image where analysis code will run. "
+                        "No model is called. A cold build takes a few minutes.",
+            },
             "hint": "Set AID_SANDBOX_URL to run analysis on a remote executor instead "
                     "of local Docker. Nothing about the isolation changes.",
         },
@@ -1894,6 +1952,49 @@ def setup_build_catalog() -> dict[str, Any]:
 
     try:
         job = registry.submit("catalog", work)
+    except JobBusy as busy:
+        raise HTTPException(status_code=409, detail=str(busy)) from busy
+    return job.public()
+
+
+@app.post("/api/admin/setup/sandbox", status_code=202,
+          dependencies=[Depends(require_authoring)])
+def setup_build_sandbox() -> dict[str, Any]:
+    """Build the pinned sandbox image where analysis code will run.
+
+    Free - no model is called - and the one setup step that was previously a
+    command in a terminal. It is a job rather than a synchronous call because a
+    cold build downloads the whole scientific stack and takes minutes.
+    """
+    from aid.jobs import JobBusy, registry
+
+    sandbox = _sandbox_status()
+    if sandbox["ok"]:
+        raise HTTPException(status_code=409, detail={
+            "message": f"{sandbox['target']} is already ready; nothing to build",
+            "errors": [{"rule": "sandbox", "message": "already built"}],
+        })
+    if not sandbox["buildable"]:
+        raise HTTPException(status_code=409, detail={
+            "message": "the sandbox image cannot be built from here",
+            "errors": [{"rule": "sandbox",
+                        "message": sandbox["blocked_reason"] or "no builder available"}],
+        })
+
+    def work(job: Any) -> dict[str, Any]:
+        from aid.sandbox import provision_image
+
+        job.stage = "building the sandbox image"
+        result = provision_image(on_stage=lambda s: setattr(job, "stage", s))
+        # The log tail is for the server log, not the browser: it is thousands
+        # of characters of `docker build` output and the page has one line.
+        tail = result.pop("log_tail", "")
+        if tail:
+            print(f"sandbox build tail:\n{tail}", flush=True)
+        return result
+
+    try:
+        job = registry.submit("sandbox", work)
     except JobBusy as busy:
         raise HTTPException(status_code=409, detail=str(busy)) from busy
     return job.public()

@@ -22,6 +22,12 @@ dependency the sandbox image does not already carry.
 `AID_SANDBOX_TOKEN` set here is the token clients must present. Unset, the
 executor accepts anything that can reach it, which is only acceptable on a
 private network.
+
+It also builds the sandbox image on request (`POST /v1/build`), because the host
+that needs the image is this one and the operator asking for it is usually
+looking at a browser somewhere else. Readiness reports the image separately from
+the socket: "no Docker here" and "Docker is fine, nobody built the image" are one
+button apart and must not arrive as the same green tick.
 """
 
 from __future__ import annotations
@@ -32,17 +38,33 @@ import hmac
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from aid.sandbox.docker import DEFAULT_IMAGE, DockerSandbox, SandboxLimits, docker_available
+from aid.sandbox.docker import (
+    DEFAULT_IMAGE,
+    DockerSandbox,
+    SandboxLimits,
+    docker_available,
+    image_exists,
+)
 
 # One request body cannot exceed this. The extract upload is streamed past it;
 # this caps the JSON, where a malicious `files` map is the only unbounded field.
 MAX_JSON_BYTES = 64 * 1024 * 1024
+
+# A cold build compiles nothing but downloads scipy, sklearn and matplotlib, so
+# minutes is normal and the ceiling only exists to stop a wedged build holding
+# the slot forever.
+BUILD_TIMEOUT_S = 1800
+
+# Enough of `docker build` to see which step failed, not the whole transcript.
+BUILD_LOG_TAIL = 4000
 
 _sessions: dict[str, dict] = {}
 _lock = threading.Lock()
@@ -50,6 +72,159 @@ _lock = threading.Lock()
 
 def _token() -> str:
     return (os.environ.get("AID_SANDBOX_TOKEN") or "").strip()
+
+
+# --------------------------------------------------------------------------
+# readiness
+# --------------------------------------------------------------------------
+#
+# `image_exists` forks a `docker image inspect` process with a 15s timeout, and
+# both the compose healthcheck (every 30s, 5s timeout) and the setup page's poll
+# land on `/v1/health`. Probing on every one of those makes the health endpoint
+# race its own healthcheck.
+#
+# So the answer is cached — but for a bounded time, never indefinitely. An
+# earlier version here cached a positive answer forever on the reasoning that an
+# image does not stop existing. It does: `docker image rm` and `docker system
+# prune` are ordinary, and after either one this reported ready until it was
+# restarted. A stale yes is the same lie as no check at all, just rarer and
+# therefore harder to diagnose.
+IMAGE_CACHE_S = 30.0
+
+_image_seen_at = 0.0
+_image_seen = False
+_image_lock = threading.Lock()
+
+
+def _image_present(fresh: bool = False) -> bool:
+    """Is the sandbox image on this host?
+
+    `fresh` skips the cache. Sessions pass it: opening one is rare and its
+    answer gates real work, so it is worth a subprocess. Health polls do not.
+    """
+    global _image_seen, _image_seen_at
+
+    now = time.monotonic()
+    with _image_lock:
+        if not fresh and now - _image_seen_at < IMAGE_CACHE_S:
+            return _image_seen
+
+    present = image_exists(DEFAULT_IMAGE)
+    with _image_lock:
+        _image_seen, _image_seen_at = present, time.monotonic()
+    return present
+
+
+def _readiness(fresh: bool = False) -> dict:
+    """Why a session would fail before one is opened.
+
+    One function, two callers: `/v1/health` renders it and `_open_session`
+    enforces it. Split them and the executor reports ready while refusing work —
+    which is the exact failure this whole change exists to remove.
+    """
+    if not docker_available():
+        return {"ok": False, "docker": False, "image_present": False,
+                "detail": "the executor cannot reach its Docker socket"}
+    if not _image_present(fresh=fresh):
+        return {"ok": False, "docker": True, "image_present": False,
+                "detail": (f"the sandbox image {DEFAULT_IMAGE} is missing on the executor "
+                           f"host — POST /v1/build, or run `aid build` there")}
+    return {"ok": True, "docker": True, "image_present": True, "detail": None}
+
+
+# --------------------------------------------------------------------------
+# building the sandbox image
+# --------------------------------------------------------------------------
+
+_build: dict | None = None
+_build_lock = threading.Lock()
+
+
+def _build_context() -> Path:
+    return Path(__file__).resolve().parent.parent.parent / "docker" / "sandbox"
+
+
+def _start_build() -> dict:
+    """Begin a build, or hand back the one already running.
+
+    Returns immediately: a cold build is minutes, and holding the connection
+    open for it means a dropped socket loses all visibility into work that is
+    still happening. The caller polls `/v1/build/<id>`.
+
+    A second request joins the first rather than failing. Two builds against one
+    tag is the thing to prevent; telling an operator who clicked twice that they
+    did something wrong is not.
+    """
+    global _build
+
+    with _build_lock:
+        if _build is not None and _build["state"] == "running":
+            return dict(_build)
+        _build = {
+            "build_id": uuid.uuid4().hex[:12],
+            "state": "running",
+            "image": DEFAULT_IMAGE,
+            "detail": None,
+            "log_tail": "",
+        }
+        record = _build
+
+    threading.Thread(target=_run_build, args=(record,),
+                     name=f"aid-build-{record['build_id']}", daemon=True).start()
+    return dict(record)
+
+
+def _run_build(record: dict) -> None:
+    context = _build_context()
+    try:
+        if not context.is_dir():
+            # The executor image is built from `docker/executor/Dockerfile`,
+            # which has to COPY this context in. An image built before that line
+            # existed serves this endpoint and has nothing to build from, so say
+            # which image is stale rather than surfacing a bare ENOENT.
+            record["state"] = "failed"
+            record["detail"] = (
+                f"no build context at {context}: this executor image predates the build "
+                f"endpoint. Rebuild it with `docker compose build sandbox`.")
+            return
+
+        # check=False deliberately: a failed build is a state this reports, not
+        # an exception. The log tail below is the only useful thing about it.
+        proc = subprocess.run(["docker", "build", "-t", DEFAULT_IMAGE, str(context)],
+                              capture_output=True, text=True, check=False,
+                              timeout=BUILD_TIMEOUT_S)
+        record["log_tail"] = ((proc.stdout or "") + (proc.stderr or ""))[-BUILD_LOG_TAIL:]
+
+        if proc.returncode != 0:
+            record["state"] = "failed"
+            record["detail"] = f"docker build exited {proc.returncode}"
+            return
+
+        # Re-probe rather than believing the exit code. A zero exit and a
+        # missing tag would leave the cache asserting an image nobody can run.
+        if not _image_present(fresh=True):
+            record["state"] = "failed"
+            record["detail"] = (f"docker build succeeded but {DEFAULT_IMAGE} is still not "
+                                f"present on this host")
+            return
+
+        record["state"] = "done"
+        record["detail"] = None
+    except subprocess.TimeoutExpired:
+        record["state"] = "failed"
+        record["detail"] = f"docker build did not finish within {BUILD_TIMEOUT_S}s"
+    except (OSError, subprocess.SubprocessError) as exc:      # pragma: no cover - host failure
+        record["state"] = "failed"
+        record["detail"] = f"{type(exc).__name__}: {exc}"
+
+
+def _build_status(build_id: str | None) -> dict | None:
+    with _build_lock:
+        if _build is None:
+            return None
+        if build_id and _build["build_id"] != build_id:
+            return None
+        return dict(_build)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -98,13 +273,32 @@ class Handler(BaseHTTPRequestHandler):
     # -- routes ------------------------------------------------------------
 
     def do_GET(self):
-        if self.path.rstrip("/") != "/v1/health":
+        path = self.path.rstrip("/")
+
+        if path.startswith("/v1/build"):
+            if not self._authorized():
+                return self._send(401, {"detail": "bad or missing bearer token"})
+            parts = [p for p in path.split("/") if p]
+            status = _build_status(parts[2] if len(parts) > 2 else None)
+            if status is None:
+                return self._send(404, {"detail": "no such build"})
+            return self._send(200, status)
+
+        if path != "/v1/health":
             return self._send(404, {"detail": "no such path"})
-        ok = docker_available()
+
+        ready = _readiness()
+        building = (_build or {}).get("state") == "running"
         self._send(200, {
-            "ok": ok,
+            "ok": ready["ok"],
             "image": DEFAULT_IMAGE,
-            "detail": None if ok else "the executor cannot reach its Docker socket",
+            # Reported separately from `ok` so a client can tell "no Docker at
+            # all" from "Docker is fine, the image was never built" — the second
+            # is one button away and the first is not.
+            "image_present": ready["image_present"],
+            "buildable": ready["docker"],
+            "building": building,
+            "detail": ready["detail"],
             "sessions": len(_sessions),
         })
 
@@ -117,6 +311,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             return self._send(413 if "exceeds" in str(exc) else 400, {"detail": str(exc)})
 
+        if self.path.rstrip("/") == "/v1/build":
+            return self._send(202, _start_build())
         if self.path.rstrip("/") == "/v1/sessions":
             return self._open_session(body)
         if self.path.endswith("/exec"):
@@ -163,6 +359,14 @@ class Handler(BaseHTTPRequestHandler):
     # -- work --------------------------------------------------------------
 
     def _open_session(self, body: dict) -> None:
+        # Checked here and not only on `/v1/health`: a client holding a health
+        # reply from thirty seconds ago would otherwise get a session, upload an
+        # extract, and discover the missing image as a raw `docker run` failure
+        # several calls later. Refusing at the door names the actual problem.
+        ready = _readiness(fresh=True)
+        if not ready["ok"]:
+            return self._send(409, {"detail": ready["detail"]})
+
         session_id = uuid.uuid4().hex[:12]
         # Under the shared mount when there is one: the sandbox containers are
         # started by the HOST daemon, so a session directory the host cannot see
@@ -272,8 +476,12 @@ def main() -> int:
 
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"aid executor listening on http://{args.host}:{args.port}", flush=True)
+    ready = _readiness()
     print(f"  sandbox image: {DEFAULT_IMAGE}  docker: "
-          f"{'reachable' if docker_available() else 'UNREACHABLE'}", flush=True)
+          f"{'reachable' if ready['docker'] else 'UNREACHABLE'}  image: "
+          f"{'present' if ready['image_present'] else 'MISSING'}", flush=True)
+    if not ready["ok"]:
+        print(f"  NOT READY: {ready['detail']}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

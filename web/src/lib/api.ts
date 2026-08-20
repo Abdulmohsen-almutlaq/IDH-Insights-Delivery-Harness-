@@ -369,7 +369,16 @@ export interface SetupStep {
 
 export interface SetupStatus {
   database: { ok: boolean; schema: string | null; tables: number; detail: string | null }
-  sandbox: { ok: boolean; kind: "docker" | "remote"; target: string; detail: string | null }
+  sandbox: {
+    ok: boolean
+    kind: "docker" | "remote"
+    target: string
+    detail: string | null
+    /** Whether the image can be built from where the API is running. */
+    buildable: boolean
+    /** Why it cannot be, when it cannot. Never invented in the browser. */
+    blocked_reason: string | null
+  }
   llm: Omit<LlmStatus, "providers" | "defaults">
   authoring_enabled: boolean
   busy: Job[]
@@ -614,9 +623,17 @@ export const api = {
     base_url?: string
   }) => post<LlmStatus>("/api/admin/setup/llm", body),
   testLlm: () => post<LlmTestResult>("/api/admin/setup/llm/test", {}),
-  buildCatalog: () => post<Job>("/api/admin/setup/catalog", {}),
-  describeTables: (tables?: string[]) =>
-    post<Job>("/api/admin/setup/describe", tables ? { tables } : {}),
+  /**
+   * Start whatever a setup step's action points at.
+   *
+   * Replaced one-function-per-endpoint (`buildCatalog`, `describeTables`).
+   *
+   * The endpoint comes from `SetupAction.endpoint`, which the server already
+   * sends. Mapping step ids to functions here meant a step gaining an action
+   * silently fired a different step's endpoint — the failure that arrives with
+   * no error, because both return a Job and the page happily polls the wrong one.
+   */
+  setupAction: (endpoint: string) => post<Job>(endpoint, {}),
 };
 
 /**
