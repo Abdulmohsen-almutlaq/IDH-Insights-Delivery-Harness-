@@ -1,13 +1,16 @@
 """Prompt registry.
 
-All agent prompts live in prompts.json — versioned data, not code. Placeholders
-use ``{{name}}`` (double braces), chosen so literal JSON braces inside prompt
-text (the AID_RESULT example line) never collide with substitution.
+Each agent prompt is one file under ``prompts/<name>.json`` — versioned data,
+not code, and split one-file-per-prompt so a single prompt can be read or
+diffed without the rest. Shared fragments (``result_marker``,
+``sandbox_contract``) live in ``_shared.json`` alongside them. Placeholders use
+``{{name}}`` (double braces), chosen so literal JSON braces inside prompt text
+(the AID_RESULT example line) never collide with substitution.
 
 Two substitution passes:
-* **load time** — shared fragments (``result_marker``, ``sandbox_contract``)
-  and per-prompt constants (``max_iterations``) are baked into the system text
-  once, when the registry is first read.
+* **load time** — shared fragments and per-prompt constants
+  (``max_iterations``) are baked into the system text once, when the registry
+  is first read.
 * **render time** — run-specific values fill the user template. Any token left
   unresolved raises, so a renamed placeholder fails at the node that used it,
   not as silent literal text in a model prompt.
@@ -22,7 +25,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-_PROMPTS_PATH = Path(__file__).parent / "prompts.json"
+_SHARED_PATH = Path(__file__).parent / "_shared.json"
+_PROMPTS_DIR = Path(__file__).parent / "prompts"
 _TOKEN_RE = re.compile(r"\{\{([a-z_]+)\}\}")
 
 
@@ -68,8 +72,7 @@ class Prompt:
 
 @lru_cache(maxsize=1)
 def _registry() -> dict[str, Prompt]:
-    data = json.loads(_PROMPTS_PATH.read_text(encoding="utf-8"))
-    shared_raw = data["shared"]
+    shared_raw = json.loads(_SHARED_PATH.read_text(encoding="utf-8"))["shared"]
     # sandbox_contract itself references {{result_marker}}; resolve shared
     # fragments against each other first.
     shared: dict[str, str] = {}
@@ -79,7 +82,9 @@ def _registry() -> dict[str, Prompt]:
     shared = {k: _sub(v, shared, partial=True) for k, v in shared.items()}
 
     registry: dict[str, Prompt] = {}
-    for name, spec in data["prompts"].items():
+    for path in sorted(_PROMPTS_DIR.glob("*.json")):
+        name = path.stem
+        spec = json.loads(path.read_text(encoding="utf-8"))
         constants = dict(shared)
         if spec.get("max_iterations") is not None:
             constants["max_iterations"] = str(spec["max_iterations"])
@@ -110,5 +115,5 @@ def get_prompt(name: str) -> Prompt:
 def result_marker() -> str:
     """Single source of truth for the marker scripts must print; the invariant
     parser reads the same value."""
-    data = json.loads(_PROMPTS_PATH.read_text(encoding="utf-8"))
+    data = json.loads(_SHARED_PATH.read_text(encoding="utf-8"))
     return data["shared"]["result_marker"]

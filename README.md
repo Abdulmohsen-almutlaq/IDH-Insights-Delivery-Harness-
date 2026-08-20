@@ -87,7 +87,7 @@ aid/
   ports.py              DbConnector / Sandbox / LlmClient seams
   llm.py                provider-agnostic client factory
   db/postgres.py        Postgres adapter (the only thing that touches the DB)
-  prompts/prompts.json  all agent prompts, versioned as data
+  prompts/prompts/*.json  all agent prompts, one file each, versioned as data
   graph/                LangGraph pipeline — nodes, gates, routing, state
   data/semantics/       per-table grain, units, safe joins, never-sum columns
 watches/                one YAML per monitored question

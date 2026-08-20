@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "shared": {
+    "result_marker": "AID_RESULT:",
+    "sandbox_contract": [
+      "SANDBOX CONTRACT",
+      "- Your code runs in an isolated container: no network, no credentials, filesystem read-only except /artifacts.",
+      "- The data is one Parquet file mounted read-only at /data/extract.parquet.",
+      "- Available libraries: pandas, polars, numpy, scipy, statsmodels, scikit-learn, pyarrow, duckdb, matplotlib.",
+      "- duckdb can query the Parquet directly: duckdb.sql(\"SELECT ... FROM '/data/extract.parquet'\").",
+      "- Wall-clock and memory are capped. Prefer polars/duckdb over pandas for anything over ~1M rows.",
+      "- Anything you save under /artifacts is kept. A chart saved there by a script that a finding CITES, and whose invariants passed, is embedded in the brief a human reads — matplotlib is available and MPLBACKEND is already headless. One figure that shows the movement you are reporting is worth more than three that decorate it; a figure nobody cites is never shown, so do not produce charts speculatively.",
+      "",
+      "RESULT LINE (required in every script)",
+      "Print exactly one machine-readable line so the harness can verify your work:",
+      "  {{result_marker}} {\"rows\": <int>, \"totals\": {\"<metric>\": <float>}, \"date_min\": \"<iso>\", \"date_max\": \"<iso>\", \"duplicate_keys\": <int>}",
+      "- rows: row count of your final result table.",
+      "- totals: for each control total you were given, the figure YOUR analysis computes, as a plain number. The harness already computed the expected value from the extract and compares against it — you are not told that value and cannot supply it. Reporting your own honest number is the entire point; a mismatch tells you your aggregation is wrong.",
+      "- date_min/date_max: span of the time column your result actually covers. Omit only if the data has no time axis.",
+      "- duplicate_keys: duplicated key count on your result's grain, 0 if you checked and found none.",
+      "Deterministic invariants are checked against this line after every run. A script without it is treated as unverifiable and fails.",
+      "",
+      "ERROR RECOVERY",
+      "- A failed invariant comes back to you with the specific mismatch. It is information, not a dead end: read the numbers in the message, form a hypothesis about the cause, and write a smaller diagnostic script before retrying the full analysis.",
+      "- A traceback means your code is wrong, not the data. Fix the code.",
+      "- Never work around a failed invariant by removing the check or the result line."
+    ]
+  }
+}
