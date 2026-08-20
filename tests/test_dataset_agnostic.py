@@ -94,9 +94,20 @@ def test_the_workspace_knows_about_every_per_database_artifact():
 
 
 def test_the_package_ships_no_database_specific_data_file():
-    """The catalog and the orientation note describe one database. Finding
-    either inside `aid/` means a workspace write escaped its profile."""
-    stowaways = [p for p in (PACKAGE / "data").glob("*.yaml")]
-    assert stowaways == [], (
-        f"{[str(p.relative_to(REPO)) for p in stowaways]} would ship with the "
-        f"package. Per-database files belong in the workspace.")
+    """Per-database files may EXIST under `aid/data/` — with no `--profile`,
+    that is where the default workspace resolves — but they must never be
+    tracked. A committed one means a fresh clone pointed at a different
+    database starts with another project's tables already described.
+
+    Checked against git rather than the filesystem, because the filesystem
+    cannot tell a local default-workspace write from a file that ships.
+    """
+    import subprocess
+
+    tracked = subprocess.run(
+        ["git", "ls-files", "aid/data/semantics", "aid/data/overview.yaml"],
+        cwd=REPO, capture_output=True, text=True, timeout=30).stdout.split()
+
+    assert tracked == [], (
+        f"{tracked} are tracked by git. These describe one customer's schema, "
+        f"not the project — the same reason `catalog/` is ignored.")

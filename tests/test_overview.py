@@ -45,9 +45,18 @@ def test_ensure_treats_the_overview_as_a_file_not_a_directory(tmp_path, monkeypa
     assert not path.is_dir()
 
 
-def test_no_overview_says_so_rather_than_rendering_blank():
+def test_no_overview_says_so_rather_than_rendering_blank(tmp_path, monkeypatch):
     """A blank section reads as 'nothing to say about this database', which is
-    a claim. 'None has been written' is the truth."""
+    a claim. 'None has been written' is the truth.
+
+    Isolated to an empty workspace rather than reading the default one: the
+    default resolves to this checkout, so whether it has an overview depends on
+    what the developer last ran.
+    """
+    monkeypatch.setattr(workspace, "workspaces_root", lambda: tmp_path)
+    monkeypatch.setenv("AID_PROFILE", "empty")
+    workspace.ensure("empty")
+
     text = overview_for_prompt()
     assert "no overview has been written" in text
 

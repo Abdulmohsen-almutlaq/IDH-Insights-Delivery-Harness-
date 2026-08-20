@@ -1025,6 +1025,48 @@ def read_database_overview() -> dict[str, Any]:
     }
 
 
+@app.post("/api/admin/database-overview/generate", status_code=202,
+          dependencies=[Depends(require_authoring)])
+def generate_database_overview() -> dict[str, Any]:
+    """Write the orientation note from the built catalog. One model call.
+
+    Generation is the normal way to get one; typing it by hand is the edit
+    afterwards. That order matters — a blank textarea asks a person to write a
+    document they have never seen the shape of, whereas correcting a draft is a
+    task anyone who knows the business can do in a minute.
+
+    The catalog is the only input. Nothing about any particular database is
+    assumed here or in the prompt: what the model gets is this database's own
+    tables, row counts, proven joins and fan-out risks.
+    """
+    from aid.catalog import load_catalog
+    from aid.jobs import JobBusy, registry
+
+    catalog = load_catalog()
+    if catalog is None:
+        raise HTTPException(status_code=409, detail={
+            "message": "no catalog yet — profile the database before describing it",
+            "errors": [{"rule": "catalog", "message": "run the catalog build first"}],
+        })
+
+    def work(job: Any) -> dict[str, Any]:
+        from aid.llm import make_llm
+        from aid.overview import generate_overview, write_overview
+
+        job.stage = "reading the catalog"
+        overview = generate_overview(catalog, make_llm())
+        job.stage = "writing the overview"
+        path = write_overview(overview)
+        return {"path": str(path), "traps": len(overview.known_traps),
+                "tables": len(overview.table_roles)}
+
+    try:
+        job = registry.submit("overview", work)
+    except JobBusy as busy:
+        raise HTTPException(status_code=409, detail=str(busy)) from busy
+    return job.public()
+
+
 @app.put("/api/admin/database-overview", dependencies=[Depends(require_authoring)])
 def write_database_overview(body: DraftText) -> dict[str, Any]:
     """Save a hand-written overview.

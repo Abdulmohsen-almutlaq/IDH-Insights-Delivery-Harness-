@@ -567,6 +567,7 @@ export const api = {
   databaseOverview: () => get<DatabaseOverview>("/api/admin/database-overview"),
   saveDatabaseOverview: (text: string) =>
     send<DatabaseOverview>("/api/admin/database-overview", { text }, "PUT"),
+  generateDatabaseOverview: () => post<Job>("/api/admin/database-overview/generate", {}),
   draft: (kind: DraftKind, name: string) =>
     get<DraftFile>(`/api/admin/drafts/${kind}/${encodeURIComponent(name)}`),
   review: (kind: DraftKind, name: string) =>

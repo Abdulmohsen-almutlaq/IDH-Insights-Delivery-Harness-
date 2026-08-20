@@ -43,3 +43,11 @@ workspaces/
 # Profiled from whatever database this machine points at. Rebuilt by
 # `aid catalog build`, and describes one customer's schema, not the project.
 catalog/
+
+# The default workspace's output, for the same reason. With no --profile set,
+# `workspace` resolves here — so these are one customer's semantics and one
+# customer's orientation note sitting inside the shipped package. Committing
+# them means a fresh clone pointed at a different database starts with another
+# project's tables already described.
+aid/data/semantics/*.yaml
+aid/data/overview.yaml
