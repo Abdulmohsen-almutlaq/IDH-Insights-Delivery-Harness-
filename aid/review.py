@@ -7,7 +7,7 @@ accept it or change it.
 
 So the generated files carry **anchored markers**:
 
-    # TODO(review)[materiality.min_absolute_value]: confirm this floor
+    # TODO(review)[threshold.min_amount]: confirm this threshold
     # GUESSED[columns.price.unit]: inferred from the column name
 
 The path in brackets is what makes this possible: it names the field the marker
@@ -46,8 +46,8 @@ KIND_BY_TOKEN = {"TODO(review)": "todo", "GUESSED": "guessed", "SUSPECT": "suspe
 # would have to be kept in step with two renderers to earn its keep.
 FIELD_TYPES: dict[str, str] = {
     "additive": "boolean",
-    "min_absolute_value": "number",
-    "min_relative_change": "number",
+    "min_amount": "number",
+    "min_percent_change": "number",
     "max_extract_rows": "number",
     "repeat_window_days": "number",
     "tolerance": "number",
@@ -74,8 +74,8 @@ COLUMN_VALUED_FIELDS = {"grain_keys", "never_sum", "time_column", "dimensions"}
 # Human labels for the fields that come up most. Anything absent falls back to
 # the path itself, which is ugly but never wrong.
 FIELD_LABELS: dict[str, str] = {
-    "min_absolute_value": "Absolute materiality floor",
-    "min_relative_change": "Relative materiality floor",
+    "min_amount": "Absolute threshold",
+    "min_percent_change": "Relative threshold",
     "additive": "Safe to sum?",
     "grain_keys": "Grain — what makes one row unique",
     "unit": "Unit",

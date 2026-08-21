@@ -1,0 +1,67 @@
+# GENERATED DRAFT — not runnable until promoted.
+#
+# `_`-prefixed files are skipped by the runner and the CLI, so this file is
+# structurally inert until `aid watch promote` renames it. Review is a rename,
+# not a convention anyone can forget.
+#
+# Asked: Is the rate of orders delivered later than the estimated delivery date changing, broken down by customer state?
+#
+# Join olist_customers to olist_orders on customer_id to add customer_state.
+# Filter to delivered orders with a non-null customer delivery date, then
+# flag each row as late when the actual delivery date is after the estimated
+# delivery date. The extract is at order grain, so counts of order_id and
+# late_delivery_order_id are additive across states and time. The threshold
+# is expressed for a late-delivery rate as a proportion: 10% relative change
+# and at least 2 percentage points absolute change.
+# Any review marker below blocks promotion until a human resolves it.
+
+id: olist_late_delivery_rate_by_state
+schedule: 0 8 * * MON
+question: >-
+  Is the rate of orders delivered later than the estimated delivery date
+  changing, broken down by customer state?
+
+datasets: [olist_orders, olist_customers]
+dimensions: [customer_state]
+
+# The extract's output contract. The model writes the SQL; the watch owns the
+# column names, because control totals, dimensions and the time axis all refer
+# to them by name. validate_sql rejects a SELECT that does not alias to these.
+required_columns: [order_id, customer_state, order_purchase_timestamp, order_delivered_customer_date, order_estimated_delivery_date, late_delivery_order_id]
+
+threshold:
+  # Watch-level default applies to the late-delivery RATE the agent reports
+  # (a 0-1 proportion): 2 percentage points absolute, 10% relative.
+  min_percent_change: 0.10
+  min_amount: 0.02
+  # `delivered_orders` and `late_deliveries` are raw order COUNTS, not rates —
+  # 0.02 orders is not a real threshold, so an agent that names a finding
+  # after one of these control totals directly (rather than the rate) would
+  # otherwise fire on a single order changing. These floors are in order
+  # counts: a few dozen orders swinging is worth a look, one order is not.
+  per_measure:
+    delivered_orders:
+      min_amount: 50.0
+    late_deliveries:
+      min_amount: 20.0
+
+control_totals:
+  # Computed by the harness from the extract and never shown to the agent.
+  # The agent reports its own figure; a mismatch means its aggregation is wrong.
+  - metric: delivered_orders
+    column: order_id               # column in the EXTRACT
+    agg: count
+    tolerance: 0.001
+    dataset: olist_orders
+    source_column: order_id        # what the additivity gate follows
+  - metric: late_deliveries
+    column: late_delivery_order_id # column in the EXTRACT
+    agg: count
+    tolerance: 0.001
+    dataset: olist_orders
+    source_column: order_id        # what the additivity gate follows
+
+suppression:
+  repeat_window_days: 14           # same finding stays quiet this long
+
+max_extract_rows: 5000000

@@ -195,7 +195,14 @@ class _AnthropicClient:
         resp = self.client.messages.create(
             model=self.cfg.model,
             max_tokens=max_tokens or self.cfg.max_tokens,
-            system=system,
+            # Anthropic has no automatic prefix cache (unlike a local vLLM/Ollama
+            # server or the DeepSeek API), so a retry loop that resends the same
+            # system prompt — e.g. plan_extract on a validate_sql retry — pays
+            # full input price every attempt unless we mark the breakpoint
+            # ourselves. The system text is identical across retries within a
+            # run, so it is always safe to mark cacheable here.
+            system=[{"type": "text", "text": system,
+                     "cache_control": {"type": "ephemeral"}}],
             messages=[{"role": "user", "content": user}],
             tools=[tool],
             tool_choice={"type": "tool", "name": "answer"},
@@ -223,7 +230,11 @@ class _AnthropicClient:
                     tools=[t["name"] for t in tools])
             resp = self.client.messages.create(
                 model=self.cfg.model, max_tokens=self.cfg.max_tokens,
-                system=system, messages=messages, tools=tools,
+                # Same cache breakpoint as structured() — the system prompt is
+                # unchanged across every turn of this loop.
+                system=[{"type": "text", "text": system,
+                         "cache_control": {"type": "ephemeral"}}],
+                messages=messages, tools=tools,
             )
             called = [b.name for b in resp.content if b.type == "tool_use"]
             if self.log and call:

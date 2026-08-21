@@ -1,0 +1,50 @@
+# GENERATED DRAFT — not runnable until promoted.
+#
+# `_`-prefixed files are skipped by the runner and the CLI, so this file is
+# structurally inert until `aid watch promote` renames it. Review is a rename,
+# not a convention anyone can forget.
+#
+# Asked: Is the average order review score trending down, broken down by customer state?
+#
+# Weekly extract of review score at the review grain joined through orders
+# to customers to attach customer state. Average review score is computed by
+# state over review_creation_date; control total is the mean review_score
+# from olist_order_reviews to catch unintended fan-out. Threshold requires
+# both a 1% relative move and at least 0.1 points on the 1-5 scale.
+# Any review marker below blocks promotion until a human resolves it.
+
+id: avg_review_score_by_state_trend
+schedule: 0 8 * * MON
+question: >-
+  Is the average order review score trending down, broken down by customer
+  state?
+
+datasets: [olist_order_reviews, olist_orders, olist_customers]
+dimensions: [customer_state]
+
+# The extract's output contract. The model writes the SQL; the watch owns the
+# column names, because control totals, dimensions and the time axis all refer
+# to them by name. validate_sql rejects a SELECT that does not alias to these.
+required_columns: [review_creation_date, customer_state, review_score]
+
+threshold:
+  min_percent_change: 0.01
+  # Checked against the data: mean review score is ~4.09 with stdev ~1.35 on
+  # a 1-5 scale, so a 0.1-point floor (~2.4% of the mean) is tight enough to
+  # matter but well above rounding/sampling noise.
+  min_amount: 0.1
+
+control_totals:
+  # Computed by the harness from the extract and never shown to the agent.
+  # The agent reports its own figure; a mismatch means its aggregation is wrong.
+  - metric: avg_review_score
+    column: review_score           # column in the EXTRACT
+    agg: mean
+    tolerance: 0.001
+    dataset: olist_order_reviews
+    source_column: review_score    # what the additivity gate follows
+
+suppression:
+  repeat_window_days: 14           # same finding stays quiet this long
+
+max_extract_rows: 5000000

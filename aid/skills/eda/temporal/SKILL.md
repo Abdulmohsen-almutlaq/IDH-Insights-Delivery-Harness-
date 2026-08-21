@@ -9,8 +9,8 @@ max_iterations: 15
 # Method — temporal and segment
 
 You have stage 1's data-quality caveats and stage 2's candidate relationships.
-Now **answer the watch question**, or state that nothing cleared the materiality
-floor.
+Now **answer the watch question**, or state that nothing cleared the
+threshold.
 
 ## What to establish
 
@@ -27,7 +27,7 @@ floor.
    outlier-driven spike are the two ways to ship a confident wrong answer, and
    both were already flagged for you.
 5. **Size every claim in the measure's own units**, then check it against the
-   materiality floor *for that measure by name*.
+   threshold *for that measure by name*.
 
 ## Emitting
 
@@ -36,12 +36,12 @@ against the scripts that actually ran — an id you did not produce is rejected,
 and the rejection is recorded.
 
 Name the measure in `metric` using exactly the vocabulary of the control totals
-you were given. A name you invent selects no floor and silently falls back to
+you were given. A name you invent selects no threshold and silently falls back to
 the watch-level default, which for a watch reporting two measures in different
 units means one of them is judged against a threshold in the other's unit.
 
 ## Output
 
-If nothing clears the floor, **say so explicitly** rather than emitting a
+If nothing clears the threshold, **say so explicitly** rather than emitting a
 marginal finding. An honest all-clear is a result. A manufactured finding is a
 liability, and it is one a reviewer will discard anyway.

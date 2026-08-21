@@ -1,7 +1,7 @@
 """The suggestion-seeded authoring loop: probe, ground, verify.
 
-The point of the loop is that a materiality floor stops being a guess, so the
-tests that matter are the ones proving the gate can tell a grounded floor from
+The point of the loop is that a threshold stops being a guess, so the
+tests that matter are the ones proving the gate can tell a grounded threshold from
 an ungrounded one — and that it refuses to certify anything when the
 measurement is too thin to support a number.
 """
@@ -13,11 +13,11 @@ import os
 import pytest
 
 from aid.authoring.loop import (
-    FloorProposal,
+    ThresholdProposal,
     LoopOutcome,
     author_from_suggestion,
     provenance_for,
-    verify_floors,
+    verify_thresholds,
 )
 from aid.authoring.models import AuthoringContext, DraftWatch, LintReport
 from aid.authoring.probe import (
@@ -78,7 +78,7 @@ def test_percentiles_of_nothing_are_none_not_zero():
 
 def test_relative_changes_never_cross_a_group_boundary():
     """Chaining across groups would record the gap between two unrelated series
-    as volatility, and every floor derived from it would be too high."""
+    as volatility, and every threshold derived from it would be too high."""
     rows = [("EMEA", 1, 100.0), ("EMEA", 2, 110.0), ("APAC", 1, 5.0), ("APAC", 2, 6.0)]
     changes = sorted(_relative_changes(rows))
     assert changes == pytest.approx([0.1, 0.2])
@@ -98,7 +98,7 @@ def test_bracket_names_where_a_threshold_falls():
 
 
 # --------------------------------------------------------------------------
-# verify_floors — the gate
+# verify_thresholds — the gate
 # --------------------------------------------------------------------------
 
 
@@ -108,52 +108,52 @@ def test_bracket_names_where_a_threshold_falls():
 NOISY = [0.10, 0.14, 0.17, 0.19, 0.20, 0.21, 0.23, 0.26, 0.31, 0.44]
 
 
-def test_a_floor_below_the_median_move_is_rejected():
+def test_a_threshold_below_the_median_move_is_rejected():
     """The failure this gate exists for: 5% looks reasonable until you know the
     data moves 20% every week by itself."""
     probe = _probe(volatility=NOISY)
-    problems = verify_floors(
-        FloorProposal(min_relative_change=0.05, min_absolute_value=100.0), probe)
+    problems = verify_thresholds(
+        ThresholdProposal(min_percent_change=0.05, min_amount=100.0), probe)
     assert any("median observed" in p for p in problems)
 
 
-def test_a_floor_above_every_observed_move_is_rejected():
+def test_a_threshold_above_every_observed_move_is_rejected():
     probe = _probe(volatility=[i / 100 for i in range(1, 41)])
-    problems = verify_floors(
-        FloorProposal(min_relative_change=1.5, min_absolute_value=100.0), probe)
+    problems = verify_thresholds(
+        ThresholdProposal(min_percent_change=1.5, min_amount=100.0), probe)
     assert any("cannot fire" in p for p in problems)
 
 
-def test_a_floor_at_the_p75_is_accepted():
+def test_a_threshold_at_the_p75_is_accepted():
     probe = _probe(volatility=[i / 100 for i in range(1, 41)])
     assert probe.relative_change is not None
-    proposal = FloorProposal(min_relative_change=probe.relative_change.p75,
-                             min_absolute_value=probe.absolute.p25)
-    assert verify_floors(proposal, probe) == []
+    proposal = ThresholdProposal(min_percent_change=probe.relative_change.p75,
+                             min_amount=probe.absolute.p25)
+    assert verify_thresholds(proposal, probe) == []
 
 
 def test_a_percentage_mistaken_for_a_fraction_is_caught():
     """`8` instead of `0.08` is the likeliest single mistake in this field."""
-    problems = verify_floors(
-        FloorProposal(min_relative_change=8.0, min_absolute_value=1.0), _probe())
+    problems = verify_thresholds(
+        ThresholdProposal(min_percent_change=8.0, min_amount=1.0), _probe())
     assert any("fraction, not a percentage" in p for p in problems)
 
 
-def test_an_absolute_floor_above_the_p90_is_rejected():
+def test_an_absolute_threshold_above_the_p90_is_rejected():
     probe = _probe(absolute=[float(n) for n in range(100, 1100, 10)])
     assert probe.absolute is not None
-    problems = verify_floors(
-        FloorProposal(min_relative_change=0.5, min_absolute_value=probe.absolute.maximum),
+    problems = verify_thresholds(
+        ThresholdProposal(min_percent_change=0.5, min_amount=probe.absolute.maximum),
         probe)
     assert any("silences all but the largest group" in p for p in problems)
 
 
-def test_an_absolute_floor_of_zero_is_rejected():
-    """`Materiality` exists because a 40% swing on a negligible base fires
+def test_an_absolute_threshold_of_zero_is_rejected():
+    """`Threshold` exists because a 40% swing on a negligible base fires
     forever. A gate that permits 0 permits exactly that."""
     probe = _probe(absolute=[float(n) for n in range(100, 1100, 10)])
-    problems = verify_floors(
-        FloorProposal(min_relative_change=0.5, min_absolute_value=0.0), probe)
+    problems = verify_thresholds(
+        ThresholdProposal(min_percent_change=0.5, min_amount=0.0), probe)
     assert any("no group is ever excluded" in p for p in problems)
 
 
@@ -162,8 +162,8 @@ def test_a_thin_probe_cannot_ground_anything():
     nothing in the result distinguishes them from good ones."""
     probe = _probe(observations=MIN_OBSERVATIONS - 1)
     assert not probe.usable
-    problems = verify_floors(
-        FloorProposal(min_relative_change=0.3, min_absolute_value=1.0), probe)
+    problems = verify_thresholds(
+        ThresholdProposal(min_percent_change=0.3, min_amount=1.0), probe)
     assert any("did not measure enough" in p for p in problems)
 
 
@@ -173,16 +173,16 @@ def test_a_thin_probe_cannot_ground_anything():
 
 
 class _FakeLlm:
-    """Returns a scripted draft, then scripted floors."""
+    """Returns a scripted draft, then scripted thresholds."""
 
-    def __init__(self, drafts: list[DraftWatch], floors: list[FloorProposal]):
-        self.drafts, self.floors = list(drafts), list(floors)
+    def __init__(self, drafts: list[DraftWatch], thresholds: list[ThresholdProposal]):
+        self.drafts, self.thresholds = list(drafts), list(thresholds)
         self.calls: list[str] = []
 
     def structured(self, system: str, user: str, schema):
         self.calls.append(schema.__name__)
-        if schema is FloorProposal:
-            return self.floors.pop(0)
+        if schema is ThresholdProposal:
+            return self.thresholds.pop(0)
         return self.drafts.pop(0)
 
 
@@ -210,12 +210,12 @@ def test_the_button_owns_the_schedule_not_the_model(ctx):
     assert outcome.draft.schedule == "0 8 1 * *"
 
 
-def test_no_database_leaves_the_floors_for_review_rather_than_failing(ctx):
+def test_no_database_leaves_the_thresholds_for_review_rather_than_failing(ctx):
     """Authoring must still work against an unreachable database."""
     outcome = author_from_suggestion(_suggestion(), ctx, _FakeLlm([_draft()], []), conn=None)
     assert outcome.ok and not outcome.grounded
     assert outcome.stopped_at == "probe_data"
-    assert any("no database connection" in p for p in outcome.floor_problems)
+    assert any("no database connection" in p for p in outcome.threshold_problems)
 
 
 def test_a_cross_table_measure_is_not_probed_across_the_join(ctx):
@@ -227,7 +227,7 @@ def test_a_cross_table_measure_is_not_probed_across_the_join(ctx):
     outcome = author_from_suggestion(suggestion, ctx, _FakeLlm([_draft()], []),
                                      conn=object())
     assert not outcome.grounded
-    assert any("different tables" in p for p in outcome.floor_problems)
+    assert any("different tables" in p for p in outcome.threshold_problems)
 
 
 def test_a_blocked_suggestion_never_reaches_the_model(ctx):
@@ -238,65 +238,65 @@ def test_a_blocked_suggestion_never_reaches_the_model(ctx):
     assert outcome.stopped_at == "suggestion"
 
 
-def test_rejected_floors_are_retried_with_the_gate_message(ctx, monkeypatch):
+def test_rejected_thresholds_are_retried_with_the_gate_message(ctx, monkeypatch):
     probe = _probe(volatility=NOISY)
     monkeypatch.setattr("aid.authoring.loop.probe_measure",
                         lambda *a, **kw: probe)
 
     assert probe.absolute is not None
     grounded = probe.absolute.p25
-    too_low = FloorProposal(min_relative_change=0.01, min_absolute_value=grounded)
-    good = FloorProposal(min_relative_change=0.30, min_absolute_value=grounded)
+    too_low = ThresholdProposal(min_percent_change=0.01, min_amount=grounded)
+    good = ThresholdProposal(min_percent_change=0.30, min_amount=grounded)
     llm = _FakeLlm([_draft()], [too_low, good])
 
     outcome = author_from_suggestion(_suggestion(), ctx, llm, conn=object())
 
-    assert outcome.floor_attempts == 2
-    assert outcome.grounded and outcome.floor_problems == []
+    assert outcome.threshold_attempts == 2
+    assert outcome.grounded and outcome.threshold_problems == []
     assert outcome.draft is not None
-    assert outcome.draft.materiality is not None
-    assert outcome.draft.materiality.min_relative_change == 0.30
+    assert outcome.draft.threshold is not None
+    assert outcome.draft.threshold.min_percent_change == 0.30
     # The retry carried the measurement, not "try again".
     assert any("median observed" in c for correction in outcome.corrections
                for c in correction)
 
 
-def test_floors_that_never_pass_stop_at_the_gate(ctx, monkeypatch):
+def test_thresholds_that_never_pass_stop_at_the_gate(ctx, monkeypatch):
     monkeypatch.setattr("aid.authoring.loop.probe_measure",
                         lambda *a, **kw: _probe(volatility=NOISY))
-    stubborn = [FloorProposal(min_relative_change=0.01, min_absolute_value=1.0)
+    stubborn = [ThresholdProposal(min_percent_change=0.01, min_amount=1.0)
                 for _ in range(4)]
     outcome = author_from_suggestion(_suggestion(), ctx, _FakeLlm([_draft()], stubborn),
                                      conn=object())
-    assert outcome.stopped_at == "verify_floors"
+    assert outcome.stopped_at == "verify_thresholds"
     assert not outcome.grounded
 
 
 def test_provenance_claims_proven_only_when_it_is(ctx, monkeypatch):
     monkeypatch.setattr("aid.authoring.loop.probe_measure", lambda *a, **kw: _probe())
-    good = FloorProposal(min_relative_change=0.35, min_absolute_value=200.0)
+    good = ThresholdProposal(min_percent_change=0.35, min_amount=200.0)
     outcome = author_from_suggestion(_suggestion(), ctx, _FakeLlm([_draft()], [good]),
                                      conn=object())
     assert outcome.grounded
-    assert "PROVEN" in provenance_for(outcome)["min_absolute_value"]
+    assert "PROVEN" in provenance_for(outcome)["min_amount"]
 
     ungrounded = LoopOutcome(suggestion=_suggestion())
-    assert "min_absolute_value" not in provenance_for(ungrounded)
+    assert "min_amount" not in provenance_for(ungrounded)
 
 
-def test_a_grounded_draft_renders_without_a_floor_review_marker():
+def test_a_grounded_draft_renders_without_a_threshold_review_marker():
     """The marker is the only thing between a guessed threshold and a live
     watch, so it must disappear exactly when the threshold was measured."""
     from aid.authoring.models import TODO_MARKER
     from aid.authoring.render import render_watch_yaml
 
     draft = _draft()
-    guessed = render_watch_yaml(draft, grounded_floors=False)
-    proven = render_watch_yaml(draft, grounded_floors=True,
-                               provenance={"min_absolute_value": "PROVEN: p25 200"})
+    guessed = render_watch_yaml(draft, grounded_thresholds=False)
+    proven = render_watch_yaml(draft, grounded_thresholds=True,
+                               provenance={"min_amount": "PROVEN: p25 200"})
 
-    assert f"{TODO_MARKER}[materiality.min_absolute_value]" in guessed
-    assert f"{TODO_MARKER}[materiality.min_absolute_value]" not in proven
+    assert f"{TODO_MARKER}[threshold.min_amount]" in guessed
+    assert f"{TODO_MARKER}[threshold.min_amount]" not in proven
     assert "PROVEN: p25 200" in proven
 
 
@@ -325,7 +325,7 @@ requires_db = pytest.mark.skipif(not _reachable(), reason="no Postgres at AID_AD
 # Weekly totals with a deliberate, hand-computable spread of moves. Constant
 # growth would be the wrong fixture: it makes the median move equal the largest,
 # which is the degenerate case, and a probe that only ever sees it would prove
-# nothing about a floor sitting between them.
+# nothing about a threshold sitting between them.
 PLANTED_TOTALS = [100.0, 110.0, 104.5, 125.4, 118.0, 129.8,
                   123.3, 148.0, 140.6, 154.7, 147.0, 176.4]
 
@@ -382,7 +382,7 @@ def test_the_probe_measures_the_planted_volatility(planted_table):
 
 
 @requires_db
-def test_a_floor_grounded_in_that_probe_survives_the_gate(planted_table):
+def test_a_threshold_grounded_in_that_probe_survives_the_gate(planted_table):
     from aid.authoring.probe import probe_measure
 
     probe = probe_measure(planted_table, "pytest_probe", "revenue", "ordered_at",
@@ -390,13 +390,13 @@ def test_a_floor_grounded_in_that_probe_survives_the_gate(planted_table):
     assert probe.absolute is not None and probe.relative_change is not None
 
     # Below the median planted move: rejected — half of all weeks would fire.
-    assert verify_floors(
-        FloorProposal(min_relative_change=probe.relative_change.minimum,
-                      min_absolute_value=probe.absolute.p25), probe)
+    assert verify_thresholds(
+        ThresholdProposal(min_percent_change=probe.relative_change.minimum,
+                      min_amount=probe.absolute.p25), probe)
     # At the p75, where three quarters of ordinary movement stays quiet.
-    assert verify_floors(
-        FloorProposal(min_relative_change=probe.relative_change.p75,
-                      min_absolute_value=probe.absolute.p25), probe) == []
+    assert verify_thresholds(
+        ThresholdProposal(min_percent_change=probe.relative_change.p75,
+                      min_amount=probe.absolute.p25), probe) == []
 
 
 @requires_db

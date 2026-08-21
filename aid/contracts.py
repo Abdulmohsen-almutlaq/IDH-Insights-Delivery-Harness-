@@ -73,57 +73,57 @@ class ControlTotal(BaseModel):
         return None
 
 
-class MeasureFloor(BaseModel):
-    """A floor for one measure, overriding the watch-level default.
+class MeasureThreshold(BaseModel):
+    """A threshold for one measure, overriding the watch-level default.
 
     Both fields are optional so a watch can override only the half that
-    actually differs — usually the absolute one, since the relative floor is a
+    actually differs — usually the absolute one, since the relative threshold is a
     ratio and travels across measures unchanged.
     """
 
-    min_relative_change: float | None = None
-    min_absolute_value: float | None = None
+    min_percent_change: float | None = None
+    min_amount: float | None = None
 
 
-class Materiality(BaseModel):
+class Threshold(BaseModel):
     """When a change is worth a human's attention.
 
-    Two floors, both of which must be crossed. The relative one asks whether
+    Two thresholds, both of which must be crossed. The relative one asks whether
     the move is large in proportion; the absolute one asks whether the thing
     that moved is large enough to bother with. Relative alone fires forever on
-    a tiny base — that is the failure `_materiality` in the rule chain exists
+    a tiny base — that is the failure `_threshold` in the rule chain exists
     to reject.
 
-    The absolute floor is **in the measure's own unit**, which is why one
+    The absolute threshold is **in the measure's own unit**, which is why one
     number cannot serve a watch that reports both revenue in BRL and a
     customer count: 100 reais and 100 customers are not the same threshold and
     never were. `per_measure` holds the per-metric overrides, keyed by the same
-    `metric` name `ControlTotal` and `Finding` use, so a floor and the figure
+    `metric` name `ControlTotal` and `Finding` use, so a threshold and the figure
     it gates are named identically or the lookup simply misses.
     """
 
-    min_relative_change: float
-    min_absolute_value: float = 0.0
+    min_percent_change: float
+    min_amount: float = 0.0
 
     # Keyed by metric name. Additive on purpose: every watch written before
     # this existed keeps loading, and a metric with no entry falls back to the
     # watch-level pair rather than to zero. Falling back to zero would silently
-    # remove the floor from exactly the measures nobody got round to
+    # remove the threshold from exactly the measures nobody got round to
     # configuring, which is the opposite of what a default is for.
-    per_measure: dict[str, MeasureFloor] = Field(default_factory=dict)
+    per_measure: dict[str, MeasureThreshold] = Field(default_factory=dict)
 
-    def floor_for(self, metric: str | None) -> tuple[float, float]:
+    def threshold_for(self, metric: str | None) -> tuple[float, float]:
         """(relative, absolute) for one metric, with the watch-level fallback."""
         override = self.per_measure.get(metric or "")
         if override is None:
-            return self.min_relative_change, self.min_absolute_value
+            return self.min_percent_change, self.min_amount
         return (
-            override.min_relative_change
-            if override.min_relative_change is not None
-            else self.min_relative_change,
-            override.min_absolute_value
-            if override.min_absolute_value is not None
-            else self.min_absolute_value,
+            override.min_percent_change
+            if override.min_percent_change is not None
+            else self.min_percent_change,
+            override.min_amount
+            if override.min_amount is not None
+            else self.min_amount,
         )
 
 
@@ -139,7 +139,7 @@ class Watch(BaseModel):
     question: str
     datasets: list[str] = Field(min_length=1)
     dimensions: list[str] = Field(default_factory=list)
-    materiality: Materiality
+    threshold: Threshold
     control_totals: list[ControlTotal] = Field(default_factory=list)
     suppression: Suppression = Field(default_factory=Suppression)
 

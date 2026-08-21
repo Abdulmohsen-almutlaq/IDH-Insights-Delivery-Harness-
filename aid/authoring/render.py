@@ -76,16 +76,16 @@ def annotate(line: str, comment: str) -> str:
 
 def render_watch_yaml(draft: DraftWatch, *, provenance: dict[str, str] | None = None,
                       source_question: str = "",
-                      grounded_floors: bool = False) -> str:
+                      grounded_thresholds: bool = False) -> str:
     """Render a draft as an annotated watch file.
 
     `provenance` maps a field name to the one-line justification shown beside
     it. Missing entries render bare, which is honest — a value with no stated
     basis is one a reviewer should look at harder, not less.
 
-    `grounded_floors` says the materiality floors were measured against the real
-    distribution and accepted by the floor gate, so the review marker on
-    `min_absolute_value` is dropped. It must never be set merely because a probe
+    `grounded_thresholds` says the thresholds were measured against the real
+    distribution and accepted by the threshold gate, so the review marker on
+    `min_amount` is dropped. It must never be set merely because a probe
     ran: the marker is the only thing standing between a guessed threshold and a
     live watch, and a reviewer who finds one unresolved item that was already
     checked learns to skim past the ones that were not.
@@ -127,23 +127,23 @@ def render_watch_yaml(draft: DraftWatch, *, provenance: dict[str, str] | None = 
     add(f"required_columns: {flow_list(draft.required_columns)}")
     add("")
 
-    add("materiality:")
-    m = draft.materiality
-    rel = m.min_relative_change if m else 0.10
-    absolute = m.min_absolute_value if m else 0.0
-    add(annotate(f"  min_relative_change: {scalar(rel)}", notes.get("min_relative_change", "")))
-    if grounded_floors:
+    add("threshold:")
+    m = draft.threshold
+    rel = m.min_percent_change if m else 0.10
+    absolute = m.min_amount if m else 0.0
+    add(annotate(f"  min_percent_change: {scalar(rel)}", notes.get("min_percent_change", "")))
+    if grounded_thresholds:
         # Measured and gate-checked. A marker here would be asking a human to
         # re-decide something a query already settled.
-        add(f"  # {notes.get('min_absolute_value', 'measured against the real distribution')}")
+        add(f"  # {notes.get('min_amount', 'measured against the real distribution')}")
     else:
         # Anchored to the field it governs, so the review UI can turn it into a
         # single accept-or-change decision instead of showing the whole file.
-        add(f"  # {TODO_MARKER}[materiality.min_absolute_value]: "
-            f"{notes.get('min_absolute_value', 'confirm this floor against the data scale')}")
+        add(f"  # {TODO_MARKER}[threshold.min_amount]: "
+            f"{notes.get('min_amount', 'confirm this threshold against the data scale')}")
     add("  # Below this a move is too small to act on regardless of its percentage.")
     add("  # Leaving it at 0 means a 40% swing on a negligible base fires forever.")
-    add(f"  min_absolute_value: {scalar(absolute)}")
+    add(f"  min_amount: {scalar(absolute)}")
     add("")
 
     if draft.control_totals:

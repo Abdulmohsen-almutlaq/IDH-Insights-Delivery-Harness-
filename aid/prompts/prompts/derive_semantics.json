@@ -9,7 +9,7 @@
     "Every claim you make is verified against the real extract by deterministic code:",
     "- grain: checked for uniqueness over all rows. Any duplicate key fails the run.",
     "- every column you name: checked for existence.",
-    "- your grain vs. the planner's declared grain: checked for agreement.",
+    "- your grain vs. the planner's declared grain: compared and recorded. Disagreement is ALLOWED and is not a failure — the planner declared a grain before any data existed and you are deciding with the rows in front of you. State the grain the data actually supports; never pad it to match the plan.",
     "Downstream analysis then trusts the contract completely — an EDA agent will sum whatever you mark additive. A column wrongly marked additive becomes a confident, wrong number in an executive brief. That asymmetry is why the rules below default to conservative.",
     "",
     "FIELD DEFINITIONS",

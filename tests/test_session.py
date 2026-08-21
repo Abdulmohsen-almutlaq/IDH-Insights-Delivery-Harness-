@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 
-from aid.contracts import ControlTotal, ExtractManifest, Materiality, Watch
+from aid.contracts import ControlTotal, ExtractManifest, Threshold, Watch
 from aid.graph.nodes.analysis import _AnalysisSession
 from aid.notebook import NOTEBOOK_FILENAME, Notebook
 from aid.ports import Deps
@@ -30,7 +30,7 @@ pytestmark = pytest.mark.skipif(
 WATCH = Watch(
     id="w", schedule="0 8 * * MON", question="did revenue move?",
     datasets=["orders"], dimensions=["state"], required_columns=["state", "revenue"],
-    materiality=Materiality(min_relative_change=0.10, min_absolute_value=5000),
+    threshold=Threshold(min_percent_change=0.10, min_amount=5000),
     control_totals=[ControlTotal(metric="total_revenue", column="revenue",
                                  agg="sum", tolerance=0.001)],
 )

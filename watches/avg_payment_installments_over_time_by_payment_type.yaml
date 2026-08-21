@@ -1,0 +1,52 @@
+# GENERATED DRAFT — not runnable until promoted.
+#
+# `_`-prefixed files are skipped by the runner and the CLI, so this file is
+# structurally inert until `aid watch promote` renames it. Review is a rename,
+# not a convention anyone can forget.
+#
+# Asked: Is the average number of payment installments changing over time, broken down by payment type?
+#
+# Join payments to orders on order_id (many-to-one) to attach
+# order_purchase_timestamp. The extract returns payment-level rows so the
+# analysis can compute average payment_installments over time by
+# payment_type. The control total is a mean over payment_installments, which
+# is the tracked metric; payment_installments is not a summable field, so
+# aggregating by sum would be invalid.
+# Any review marker below blocks promotion until a human resolves it.
+
+id: avg_payment_installments_over_time_by_payment_type
+schedule: 0 8 * * MON
+question: >-
+  Is the average number of payment installments changing over time, broken
+  down by payment type?
+
+datasets: [olist_order_payments, olist_orders]
+dimensions: [payment_type]
+
+# The extract's output contract. The model writes the SQL; the watch owns the
+# column names, because control totals, dimensions and the time axis all refer
+# to them by name. validate_sql rejects a SELECT that does not alias to these.
+required_columns: [order_purchase_timestamp, payment_type, payment_installments]
+
+threshold:
+  min_percent_change: 0.05
+  # Checked against the data: only credit_card actually varies (avg 3.5
+  # installments, stdev 2.85); boleto/voucher/debit_card are always exactly 1.
+  # A 0.25-installment floor is a real threshold against credit_card's spread
+  # and harmless for the constant categories.
+  min_amount: 0.25
+
+control_totals:
+  # Computed by the harness from the extract and never shown to the agent.
+  # The agent reports its own figure; a mismatch means its aggregation is wrong.
+  - metric: avg_payment_installments
+    column: payment_installments   # column in the EXTRACT
+    agg: mean
+    tolerance: 0.001
+    dataset: olist_order_payments
+    source_column: payment_installments # what the additivity gate follows
+
+suppression:
+  repeat_window_days: 14           # same finding stays quiet this long
+
+max_extract_rows: 5000000

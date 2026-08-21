@@ -33,8 +33,8 @@ from aid.skills import KNOWN_REQUIREMENTS, SkillError, eda_pipeline, get_skill
 def test_the_eda_pipeline_is_ordered_by_the_skills_own_frontmatter():
     stages = eda_pipeline()
     assert [s.name for s in stages] == [
-        "univariate", "relational", "temporal", "adjudication"]
-    assert [s.stage for s in stages] == [1, 2, 3, 4]
+        "univariate", "relational", "temporal", "behavioral", "adjudication"]
+    assert [s.stage for s in stages] == [1, 2, 3, 4, 5]
 
 
 def test_every_skill_declares_only_requirements_the_code_can_evaluate():
@@ -78,13 +78,13 @@ def test_a_skill_with_no_body_is_rejected(tmp_path):
 
 
 def _state(**over):
-    from aid.contracts import Materiality, Watch
+    from aid.contracts import Threshold, Watch
 
     watch = Watch(
         id="w", question="q", schedule="0 6 * * *", datasets=["t"], dimensions=["region"],
         control_totals=[ControlTotal(metric="revenue", column="revenue",
                                      agg="sum", tolerance=0.001)],
-        materiality=Materiality(min_relative_change=0.05, min_absolute_value=100),
+        threshold=Threshold(min_percent_change=0.05, min_amount=100),
     )
     base = {
         "run_id": "r", "watch": watch,
@@ -167,9 +167,9 @@ def test_relational_is_skipped_when_there_is_nothing_to_relate():
 
 
 def test_the_judge_is_skipped_when_there_is_nothing_to_review():
-    from aid.graph.routing import after_eda_temporal
+    from aid.graph.routing import after_eda_behavioral
 
-    assert after_eda_temporal(_state(findings=[])) == "skip"
+    assert after_eda_behavioral(_state(findings=[])) == "skip"
 
 
 def test_skipping_never_depends_on_an_agents_opinion():
@@ -225,16 +225,16 @@ def test_an_unranked_survivor_still_ships():
     assert [f.claim for f in survivors] == ["second", "first", "forgotten"]
 
 
-def test_the_judge_cannot_rescue_a_finding_below_the_floor():
-    """Ranking a tiny finding first must not get it past materiality — the
+def test_the_judge_cannot_rescue_a_finding_below_the_threshold():
+    """Ranking a tiny finding first must not get it past the threshold — the
     gate runs after the reviewer and does not consult it."""
-    from aid.graph.nodes.report import _clears_gate
+    from aid.graph.nodes.report import _clears_threshold
 
     tiny = Finding(claim="t", magnitude=0.001, absolute_value=1, metric="revenue",
                    direction="up", evidence_ids=["script:001"],
                    what_would_change_this="w", recommended_action="a")
     state = _state(discarded_findings={}, finding_order=[0])
-    assert _clears_gate(tiny, state) is False
+    assert _clears_threshold(tiny, state) is False
 
 
 # --------------------------------------------------------------------------
@@ -252,7 +252,7 @@ def _deps_config(tmp_path):
     return {"configurable": {"deps": deps}}
 
 
-def test_a_quiet_brief_says_whether_the_reviewer_or_the_floor_silenced_it(tmp_path):
+def test_a_quiet_brief_says_whether_the_reviewer_or_the_threshold_silenced_it(tmp_path):
     """These call for different responses from a reader, so they must not
     collapse into the same sentence."""
     from aid.graph.nodes.report import brief
@@ -273,7 +273,7 @@ def test_a_quiet_brief_says_whether_the_reviewer_or_the_floor_silenced_it(tmp_pa
     text = brief(state, _deps_config(tmp_path))["brief"]
     assert "**Nothing notable.** 2 candidate finding(s) examined" in text
     assert "1 discarded on review" in text
-    assert "1 below the materiality floor" in text
+    assert "1 below the threshold" in text
 
 
 def test_a_skipped_stage_is_named_in_the_brief(tmp_path):
@@ -423,3 +423,77 @@ def test_the_judge_ignores_an_index_that_names_no_finding(tmp_path):
     assert out["discarded_findings"] == {}
     assert out["finding_order"] == [0]
     assert any("out-of-range" in o for o in out["observations"])
+
+
+# --------------------------------------------------------------------------
+# stage 4 (behavioral) — a second answer, independent of temporal's outcome
+# --------------------------------------------------------------------------
+
+
+def test_behavioral_skips_itself_when_nothing_recurs(tmp_path):
+    """`_analysis_state`'s default profile carries no n_unique at all, so no
+    column can be shown to recur — the same guarantee `eda_relational`'s skip
+    test relies on for `two_measures`."""
+    from aid.graph.nodes.analysis import eda_behavioral
+
+    out = eda_behavioral(_analysis_state(), _eda_config(tmp_path, _scripted()))
+
+    assert out["skipped_stages"] == ["behavioral: skipped behavioral: dataset lacks repeated_entity"]
+    assert "scripts" not in out
+
+
+def test_behavioral_runs_independently_of_what_temporal_found():
+    """The precondition is repeated_entity, not `findings` — a run where
+    temporal found nothing must not silently suppress behavioral, and one
+    where temporal already exhausted its budget must not have that cleared by
+    behavioral finishing cleanly afterward."""
+    from aid.skills import requirement_context
+
+    no_findings_no_time_pressure = requirement_context(_state(
+        profile={"row_count": 10, "columns": {
+            "customer_state": {"dtype": "String", "n_unique": 5}}},
+        findings=[]))
+    assert no_findings_no_time_pressure["repeated_entity"] is True
+
+
+def test_behavioral_emits_a_finding_from_its_own_angle(tmp_path):
+    from aid.graph.nodes.analysis import eda_behavioral
+
+    finding = {"claim": "repeat customers carry most of revenue", "magnitude": 0.35,
+               "absolute_value": 40_000, "metric": "revenue", "direction": "up",
+               "evidence_ids": ["script:001"],
+               "what_would_change_this": "a broader repeat-customer definition",
+               "recommended_action": "review acquisition mix"}
+    llm = _scripted(emit_finding=[
+        {"tool": "run_cell", "input": {"code": "print(1)", "purpose": "concentration"}},
+        {"tool": "emit_finding", "input": finding},
+    ])
+    state = _analysis_state(profile={
+        "row_count": 10,
+        "columns": {"revenue": {"dtype": "Float64"}, "orders": {"dtype": "Int64"},
+                    "customer_state": {"dtype": "String", "n_unique": 5}},
+    })
+    out = eda_behavioral(state, _eda_config(tmp_path, llm))
+
+    assert len(out["findings"]) == 1
+    assert out["findings"][0].claim == "repeat customers carry most of revenue"
+    assert any(i.name == "control_total::revenue" for i in out["invariants"])
+
+
+def test_behavioral_does_not_clear_a_budget_exhaustion_temporal_already_set(tmp_path):
+    """Both stages share one `budget_exhausted` flag, which is not append-only.
+    A behavioral pass that finishes cleanly must not overwrite a True left by
+    an exhausted temporal pass with its own False."""
+    from aid.graph.nodes.analysis import eda_behavioral
+
+    llm = _scripted(emit_finding=[
+        {"tool": "run_cell", "input": {"code": "print(1)", "purpose": "concentration"}},
+        {"text": "nothing material"},
+    ])
+    state = _analysis_state(
+        profile={"row_count": 10, "columns": {
+            "customer_state": {"dtype": "String", "n_unique": 5}}},
+        budget_exhausted=True)
+    out = eda_behavioral(state, _eda_config(tmp_path, llm))
+
+    assert out["budget_exhausted"] is True

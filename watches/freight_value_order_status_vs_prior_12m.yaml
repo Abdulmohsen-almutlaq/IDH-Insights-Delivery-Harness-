@@ -1,0 +1,48 @@
+# GENERATED DRAFT — not runnable until promoted.
+#
+# `_`-prefixed files are skipped by the runner and the CLI, so this file is
+# structurally inert until `aid watch promote` renames it. Review is a rename,
+# not a convention anyone can forget.
+#
+#
+# Join olist_order_items to olist_orders on order_id (many-to-one) to bring
+# order_status and order_purchase_timestamp onto line-item freight_value.
+# Control total sums freight_value from the item grain; the extract is
+# broken out by order_status and monitored over order_purchase_timestamp.
+# Any review marker below blocks promotion until a human resolves it.
+
+id: freight_value_order_status_vs_prior_12m
+schedule: 0 8 1 * *                # long horizon — set by the button, not the model
+question: >-
+  Did freight value by order status shift materially versus the prior 12
+  months?
+
+datasets: [olist_order_items, olist_orders] # chosen by rule from proven join cardinality
+dimensions: [order_status]
+
+# The extract's output contract. The model writes the SQL; the watch owns the
+# column names, because control totals, dimensions and the time axis all refer
+# to them by name. validate_sql rejects a SELECT that does not alias to these.
+required_columns: [order_purchase_timestamp, order_status, freight_value]
+
+threshold:
+  min_percent_change: 0.4023       # PROVEN against 98 group-periods: median move 17.5%, p75 40.2%
+  # PROVEN: per-period group totals p25 12,564, median 20,689
+  # Below this a move is too small to act on regardless of its percentage.
+  # Leaving it at 0 means a 40% swing on a negligible base fires forever.
+  min_amount: 12563.8275
+
+control_totals:
+  # Computed by the harness from the extract and never shown to the agent.
+  # The agent reports its own figure; a mismatch means its aggregation is wrong.
+  - metric: freight_value
+    column: freight_value          # column in the EXTRACT
+    agg: sum
+    tolerance: 0.001
+    dataset: olist_order_items
+    source_column: freight_value   # what the additivity gate follows
+
+suppression:
+  repeat_window_days: 14           # same finding stays quiet this long
+
+max_extract_rows: 5000000

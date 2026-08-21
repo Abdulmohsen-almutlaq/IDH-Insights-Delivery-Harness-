@@ -6,6 +6,7 @@ testing without a model, a database, or a container.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from aid.contracts import (
     ControlTotal,
     ExtractManifest,
     Finding,
-    Materiality,
+    Threshold,
     Measure,
     ScriptRecord,
     SemanticsContract,
@@ -25,8 +26,12 @@ from aid.contracts import (
 )
 from aid.graph.nodes.analysis import check_invariants, parse_result_block
 from aid.graph.nodes.extract import validate_sql
-from aid.graph.nodes.semantics import assert_semantics
+from aid.graph.nodes.report import abort
+from aid.graph.nodes.semantics import assert_semantics, derive_semantics
+from aid.graph.routing import after_assert_semantics
+from aid.graph.state import last_rejection
 from aid.ports import Deps
+from aid.runner import write_run_summary
 
 WATCH = Watch(
     id="test_revenue",
@@ -34,7 +39,7 @@ WATCH = Watch(
     question="Did revenue by region shift?",
     datasets=["orders", "regions"],
     dimensions=["region"],
-    materiality=Materiality(min_relative_change=0.08, min_absolute_value=25000),
+    threshold=Threshold(min_percent_change=0.08, min_amount=25000),
     control_totals=[ControlTotal(metric="total_revenue", column="revenue",
                                  agg="sum", tolerance=0.001, dataset="orders")],
 )
@@ -190,6 +195,182 @@ def test_contract_cannot_declare_a_column_both_summable_and_never_sum():
 
 
 # --------------------------------------------------------------------------
+# the correction channel - what a retry is actually shown
+# --------------------------------------------------------------------------
+
+
+def test_a_stale_validate_sql_rejection_never_reaches_derive_semantics():
+    """The regression the loop was rebuilt for.
+
+    `errors` is append-only for the WHOLE run, so a tail slice of it hands
+    `derive_semantics` a SQL complaint from a retry that was already fixed -
+    on its FIRST attempt, under a heading announcing that its previous
+    contract was rejected. There was no previous contract.
+    """
+    state = {
+        "errors": ["references tables not declared by the watch: ['payments']"],
+        "last_gate": {"name": "validate_sql", "passed": True},
+    }
+    assert last_rejection(state, "assert_semantics") == []
+
+
+def test_the_gate_hands_the_retry_its_own_problems_and_only_those(tmp_path):
+    _write_extract(tmp_path, pl.DataFrame({
+        "region": ["EMEA", "EMEA"], "revenue": [1.0, 2.0],
+    }))
+    contract = SemanticsContract(grain=["region"])
+    state, config = _semantics_state(tmp_path, contract, ["order_id"])
+    result = assert_semantics(state, config)
+
+    # A run that had already survived a validate_sql retry earlier on.
+    later = {**state, **result, "errors": ["stale: not a SELECT"] + result["errors"]}
+    shown = last_rejection(later, "assert_semantics")
+
+    assert shown == result["last_gate"]["problems"]
+    assert not any("stale" in problem for problem in shown)
+    # Everything this attempt failed on, not a tail slice of it.
+    assert any("not unique" in problem for problem in shown)
+    assert any("drifted" in problem for problem in shown)
+
+
+def test_the_drift_note_does_not_call_a_rejected_grain_proven(tmp_path):
+    """The drift string rides along with rejections. It used to end
+    "(allowed - proven unique below)", telling a retry that a real problem
+    was permitted."""
+    _write_extract(tmp_path, pl.DataFrame({
+        "region": ["EMEA", "EMEA"], "revenue": [1.0, 2.0],
+    }))
+    state, config = _semantics_state(tmp_path, SemanticsContract(grain=["region"]), ["order_id"])
+    drift = [e for e in assert_semantics(state, config)["errors"] if "drifted" in e]
+    assert drift and "allowed" not in drift[0]
+
+
+def test_drift_that_passes_is_recorded_somewhere_durable(tmp_path):
+    """Check 4 lets drift through on the grounds that it is *recorded*. It was
+    only ever recorded into `observations`, which nothing reads and nothing
+    persists."""
+    _write_extract(tmp_path, pl.DataFrame({"region": ["EMEA", "AMER"], "revenue": [1.0, 2.0]}))
+    state, config = _semantics_state(tmp_path, SemanticsContract(grain=["region"]), ["order_id"])
+    result = assert_semantics(state, config)
+    assert _passed(result)
+    assert any("drifted" in w for w in result["warnings"])
+
+
+def test_run_json_keeps_the_warnings_and_the_contract(tmp_path):
+    contract = SemanticsContract(grain=["region"], measures={"revenue": Measure(unit="USD")})
+    state = {
+        "run_id": "r1", "watch": WATCH, "semantics": contract,
+        "warnings": ["assert_semantics: grain drifted: plan_extract declared ['order_id']"],
+        "findings": [], "invariants": [], "scripts": [], "manifest": None,
+    }
+    write_run_summary(tmp_path, state, SimpleNamespace(calls=[]))
+    saved = json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))
+    assert saved["warnings"] and "drifted" in saved["warnings"][0]
+    assert saved["semantics"]["grain"] == ["region"]
+
+
+# --------------------------------------------------------------------------
+# a contract that fails its own schema
+# --------------------------------------------------------------------------
+
+
+class _LlmReturningAnInvalidContract:
+    """A model that marks the same column additive and never-summable. The
+    contract's own validator catches it - the question is whether that lands in
+    the retry loop or escapes as an exception."""
+
+    def structured(self, *, system, user, schema, max_tokens=0):
+        return schema(grain=["region"], measures={"revenue": Measure(unit="USD")},
+                      never_sum=["revenue"])
+
+
+def test_a_contract_that_fails_its_own_validators_rejects_instead_of_raising(tmp_path):
+    _write_extract(tmp_path, pl.DataFrame({"region": ["EMEA"], "revenue": [1.0]}))
+    config = {"configurable": {"deps": Deps(
+        db=SimpleNamespace(describe_table=lambda name: {}),
+        sandbox=SimpleNamespace(), llm=_LlmReturningAnInvalidContract(), run_dir=tmp_path,
+    )}}
+    state = {"watch": WATCH, "view_sql": "SELECT 1", "schema": [], "errors": []}
+
+    # Previously a ValidationError here escaped run_watch's try/finally, so the
+    # run ended with no run.json at all - not an abort, a missing artifact.
+    result = derive_semantics(state, config)
+    assert result["semantics"] is None
+    assert "never_sum" in result["contract_error"]
+
+    # And the gate turns it into a rejection the retry can act on, naming the
+    # offending field rather than saying "no contract produced".
+    rejected = assert_semantics({**state, **result}, config)
+    assert not _passed(rejected)
+    assert "never_sum" in rejected["errors"][0]
+    assert after_assert_semantics({**state, **result, **rejected}) == "retry"
+
+
+# --------------------------------------------------------------------------
+# rejections the retry target cannot fix
+# --------------------------------------------------------------------------
+
+
+def test_a_volume_blowout_aborts_without_spending_a_retry(tmp_path):
+    """`derive_semantics` returns a contract. It cannot change how many rows
+    `materialize` already wrote, so no answer it gives satisfies this check -
+    retrying is two model calls guaranteed to end in the same abort."""
+    _write_extract(tmp_path, pl.DataFrame({"region": [str(i) for i in range(100)]}))
+    contract = SemanticsContract(grain=["region"])
+    state, config = _semantics_state(tmp_path, contract, ["region"], expected=1)
+
+    result = assert_semantics(state, config)
+
+    assert not _passed(result)
+    assert result["last_gate"]["fatal"] is True
+    assert "retries" not in result
+    assert after_assert_semantics({**state, **result}) == "abort"
+
+
+def test_a_fixable_rejection_still_gets_its_retries(tmp_path):
+    _write_extract(tmp_path, pl.DataFrame({
+        "region": ["EMEA", "EMEA"], "revenue": [1.0, 2.0],
+    }))
+    state, config = _semantics_state(tmp_path, SemanticsContract(grain=["region"]), ["region"])
+    result = assert_semantics(state, config)
+    assert result["retries"] == {"assert_semantics": 1}
+    assert after_assert_semantics({**state, **result}) == "retry"
+
+
+def test_a_fatal_left_by_another_gate_does_not_abort_this_one():
+    """`last_gate` is shared by every gate, so the fatal marker has to be read
+    only by the gate that set it."""
+    state = {"last_gate": {"name": "validate_sql", "passed": False, "fatal": True}}
+    assert after_assert_semantics(state) == "retry"
+
+
+def test_the_abort_reason_names_the_gate_that_actually_failed(tmp_path):
+    """`aborted_reason` is persisted into run.json and is the one line of a
+    failed run anybody reads. It must not be a fixed validate_sql problem from
+    three retries ago."""
+    state = {
+        "run_id": "r1", "watch": WATCH,
+        "errors": ["stale: not a SELECT", "declared grain ['region'] is not unique"],
+        "last_gate": {"name": "assert_semantics", "passed": False,
+                      "problems": ["declared grain ['region'] is not unique"]},
+    }
+    out = abort(state, _config(tmp_path))
+    assert out["aborted_reason"] == "declared grain ['region'] is not unique"
+    assert "stale" not in out["brief"]
+    assert "assert_semantics" in out["brief"]
+
+
+def test_an_abort_before_the_extract_does_not_blame_the_extract(tmp_path):
+    state = {
+        "run_id": "r1", "watch": WATCH, "errors": ["not a SELECT"],
+        "last_gate": {"name": "validate_sql", "passed": False,
+                      "problems": ["not a SELECT"]},
+    }
+    out = abort(state, _config(tmp_path))
+    assert "no data was pulled at all" in out["brief"]
+    assert "one row of its own extract" not in out["brief"]
+
+# --------------------------------------------------------------------------
 # invariants
 # --------------------------------------------------------------------------
 
@@ -338,12 +519,12 @@ def test_manifest_attested_ids_are_citable():
 
 
 # --------------------------------------------------------------------------
-# Per-measure materiality
+# Per-measure threshold
 #
-# The absolute floor is denominated in the measure's own unit, so one number
+# The absolute threshold is denominated in the measure's own unit, so one number
 # cannot gate a watch that reports both revenue in currency and a headcount.
-# These tests pin the two ways that goes wrong: a floor that is never read, and
-# a missing floor that degrades to no floor.
+# These tests pin the two ways that goes wrong: a threshold that is never read, and
+# a missing threshold that degrades to no threshold.
 # --------------------------------------------------------------------------
 
 
@@ -353,102 +534,102 @@ def _finding(metric: str, magnitude: float, absolute: float) -> Finding:
                    what_would_change_this="y", recommended_action="z")
 
 
-def test_per_measure_floor_overrides_the_watch_level_default():
-    from aid.contracts import MeasureFloor
+def test_per_measure_threshold_overrides_the_watch_level_default():
+    from aid.contracts import MeasureThreshold
 
-    materiality = Materiality(
-        min_relative_change=0.10, min_absolute_value=8000,
-        per_measure={"customer_count": MeasureFloor(min_absolute_value=40)},
+    threshold = Threshold(
+        min_percent_change=0.10, min_amount=8000,
+        per_measure={"customer_count": MeasureThreshold(min_amount=40)},
     )
-    assert materiality.floor_for("customer_count") == (0.10, 40)
+    assert threshold.threshold_for("customer_count") == (0.10, 40)
     # An unlisted measure keeps the watch-level pair, NOT zero. Falling back to
-    # zero would strip the floor from exactly the measures nobody configured.
-    assert materiality.floor_for("revenue") == (0.10, 8000)
-    assert materiality.floor_for("") == (0.10, 8000)
-    assert materiality.floor_for(None) == (0.10, 8000)
+    # zero would strip the threshold from exactly the measures nobody configured.
+    assert threshold.threshold_for("revenue") == (0.10, 8000)
+    assert threshold.threshold_for("") == (0.10, 8000)
+    assert threshold.threshold_for(None) == (0.10, 8000)
 
 
-def test_clears_gate_uses_the_findings_own_measure():
-    """A headcount move of 50 is material; 50 reais is not. One shared floor
+def test_clears_threshold_uses_the_findings_own_measure():
+    """A headcount move of 50 is material; 50 reais is not. One shared threshold
     cannot express both, and this is the assertion that it no longer has to."""
-    from aid.contracts import MeasureFloor
-    from aid.graph.nodes.report import _clears_gate
+    from aid.contracts import MeasureThreshold
+    from aid.graph.nodes.report import _clears_threshold
 
-    watch = WATCH.model_copy(update={"materiality": Materiality(
-        min_relative_change=0.10, min_absolute_value=8000,
-        per_measure={"customer_count": MeasureFloor(min_absolute_value=40)},
+    watch = WATCH.model_copy(update={"threshold": Threshold(
+        min_percent_change=0.10, min_amount=8000,
+        per_measure={"customer_count": MeasureThreshold(min_amount=40)},
     )})
     state = {"watch": watch}
 
-    assert _clears_gate(_finding("customer_count", 0.20, 50), state)
-    assert not _clears_gate(_finding("revenue", 0.20, 50), state)
-    assert _clears_gate(_finding("revenue", 0.20, 9000), state)
-    # Below the relative floor is below the bar however large the absolute move.
-    assert not _clears_gate(_finding("revenue", 0.01, 900000), state)
+    assert _clears_threshold(_finding("customer_count", 0.20, 50), state)
+    assert not _clears_threshold(_finding("revenue", 0.20, 50), state)
+    assert _clears_threshold(_finding("revenue", 0.20, 9000), state)
+    # Below the relative threshold is below the bar however large the absolute move.
+    assert not _clears_threshold(_finding("revenue", 0.01, 900000), state)
 
 
-def test_every_per_measure_floor_is_named_in_the_prompt():
-    """The regression this guards is a floor nothing can ever read.
+def test_every_per_measure_threshold_is_named_in_the_prompt():
+    """The regression this guards is a threshold nothing can ever read.
 
-    `_clears_gate` selects by `Finding.metric`, and the model only emits names
-    it was shown. A per-measure floor absent from the rendered prompt is dead
+    `_clears_threshold` selects by `Finding.metric`, and the model only emits names
+    it was shown. A per-measure threshold absent from the rendered prompt is dead
     configuration that the admin UI nonetheless displays as handled — strictly
-    worse than leaving the floor unset.
+    worse than leaving the threshold unset.
     """
-    from aid.contracts import MeasureFloor
-    from aid.graph.nodes.analysis import _render_measure_floors
+    from aid.contracts import MeasureThreshold
+    from aid.graph.nodes.analysis import _render_measure_thresholds
 
-    watch = WATCH.model_copy(update={"materiality": Materiality(
-        min_relative_change=0.10, min_absolute_value=8000,
-        per_measure={"customer_count": MeasureFloor(min_absolute_value=40),
-                     "revenue": MeasureFloor(min_absolute_value=8000)},
+    watch = WATCH.model_copy(update={"threshold": Threshold(
+        min_percent_change=0.10, min_amount=8000,
+        per_measure={"customer_count": MeasureThreshold(min_amount=40),
+                     "revenue": MeasureThreshold(min_amount=8000)},
     )})
-    rendered = _render_measure_floors(watch)
-    for metric in watch.materiality.per_measure:
-        assert repr(metric) in rendered, f"{metric} has a floor the model is never told about"
+    rendered = _render_measure_thresholds(watch)
+    for metric in watch.threshold.per_measure:
+        assert repr(metric) in rendered, f"{metric} has a threshold the model is never told about"
     assert "40" in rendered and "8000" in rendered
 
 
-def test_no_per_measure_floors_says_so_rather_than_rendering_nothing():
-    assert "watch-level" in _render_measure_floors_for(WATCH)
+def test_no_per_measure_thresholds_says_so_rather_than_rendering_nothing():
+    assert "watch-level" in _render_measure_thresholds_for(WATCH)
 
 
-def _render_measure_floors_for(watch):
-    from aid.graph.nodes.analysis import _render_measure_floors
+def _render_measure_thresholds_for(watch):
+    from aid.graph.nodes.analysis import _render_measure_thresholds
 
-    return _render_measure_floors(watch)
+    return _render_measure_thresholds(watch)
 
 
-def test_applying_one_floor_preserves_the_others():
-    """Approving a floor for one measure must not un-gate the rest.
+def test_applying_one_threshold_preserves_the_others():
+    """Approving a threshold for one measure must not un-gate the rest.
 
     The UI sends only what was approved in this sitting. A block rewrite that
     replaced `per_measure` wholesale would delete every override approved
     earlier, and the deletion is invisible: the watch still loads, still lints,
-    and quietly falls back to a floor in another measure's unit.
+    and quietly falls back to a threshold in another measure's unit.
     """
     import yaml
 
-    from aid.materiality import apply_floors
+    from aid.threshold import apply_thresholds
 
     text = (
         "id: w\n"
-        "materiality:\n"
-        "  min_relative_change: 0.1\n"
-        "  min_absolute_value: 100.0\n"
+        "threshold:\n"
+        "  min_percent_change: 0.1\n"
+        "  min_amount: 100.0\n"
         "  per_measure:\n"
         "    revenue:\n"
-        "      min_absolute_value: 8000.0\n"
+        "      min_amount: 8000.0\n"
         "    customer_count:\n"
-        "      min_absolute_value: 40.0\n"
+        "      min_amount: 40.0\n"
         "\n"
         "control_totals: []\n"
     )
-    updated = apply_floors(text, {"customer_count": 55.0})
-    per_measure = yaml.safe_load(updated)["materiality"]["per_measure"]
+    updated = apply_thresholds(text, {"customer_count": 55.0})
+    per_measure = yaml.safe_load(updated)["threshold"]["per_measure"]
 
-    assert per_measure["customer_count"]["min_absolute_value"] == 55.0
-    assert per_measure["revenue"]["min_absolute_value"] == 8000.0, "an untouched floor was dropped"
+    assert per_measure["customer_count"]["min_amount"] == 55.0
+    assert per_measure["revenue"]["min_amount"] == 8000.0, "an untouched threshold was dropped"
     # The section that follows the block must survive intact.
     assert "control_totals: []" in updated
 

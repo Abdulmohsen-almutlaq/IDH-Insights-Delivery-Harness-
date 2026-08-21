@@ -405,7 +405,7 @@ class _AnalysisSession:
             return ["BUDGET EXHAUSTED. This was your last script."]
         if left <= 2:
             action = ("call emit_finding now, or state plainly that nothing clears the "
-                      "materiality floor" if self.must_emit else "write your summary now")
+                      "threshold" if self.must_emit else "write your summary now")
             return [f"BUDGET: {left} iteration(s) left — {action}. "
                     f"Do not run another verification script."]
         if left <= 4:
@@ -542,26 +542,26 @@ def _trail_text(trail: list[dict[str, Any]]) -> str:
     return text or "(this stage ran but produced no written summary)"
 
 
-def _render_measure_floors(watch: Any) -> str:
-    """The per-measure floors, as the exact vocabulary a finding must use.
+def _render_measure_thresholds(watch: Any) -> str:
+    """The per-measure thresholds, as the exact vocabulary a finding must use.
 
-    `Finding.metric` is how `_clears_gate` selects a floor, so a name the model
+    `Finding.metric` is how `_clears_threshold` selects a threshold, so a name the model
     invents selects nothing and silently falls back to the watch-level default.
     Telling the model to "name the measure" is not enough — it has to be told
     *which names exist*, and the only way to guarantee they agree is to render
     them from the same dict the lookup reads.
 
-    Floors written for a measure the model is never told about are worse than
-    no floor at all: the UI shows the measure as handled while the gate uses a
+    Thresholds written for a measure the model is never told about are worse than
+    no threshold at all: the UI shows the measure as handled while the gate uses a
     threshold in some other measure's unit.
     """
-    per_measure = watch.materiality.per_measure or {}
+    per_measure = watch.threshold.per_measure or {}
     if not per_measure:
-        return "(none — every measure uses the watch-level floor above)"
+        return "(none — every measure uses the watch-level threshold above)"
 
     lines = []
     for metric in sorted(per_measure):
-        relative, absolute = watch.materiality.floor_for(metric)
+        relative, absolute = watch.threshold.threshold_for(metric)
         lines.append(f"- metric={metric!r}: relative >= {relative}, absolute >= {absolute}")
     return "\n".join(lines)
 
@@ -670,9 +670,9 @@ def eda_temporal(state: RunState, config: RunnableConfig) -> dict[str, Any]:
         method=skill.body,
         question=watch.question,
         dimensions=", ".join(watch.dimensions) or "(overall)",
-        min_relative_change=watch.materiality.min_relative_change,
-        min_absolute_value=watch.materiality.min_absolute_value,
-        measure_floors=_render_measure_floors(watch),
+        min_percent_change=watch.threshold.min_percent_change,
+        min_amount=watch.threshold.min_amount,
+        measure_thresholds=_render_measure_thresholds(watch),
         control_totals=json.dumps([c.model_dump() for c in watch.control_totals]),
         semantics=state["semantics"].model_dump_json(indent=2),
         profile=json.dumps(state.get("profile", {}), indent=2, default=str),
@@ -724,6 +724,70 @@ def _render_findings_for_review(findings: list[Finding]) -> str:
     return "\n\n".join(blocks)
 
 
+def eda_behavioral(state: RunState, config: RunnableConfig) -> dict[str, Any]:
+    """AGENT, stage 4. A second, independent answer: how the same entity
+    behaves across its own repeated rows, alongside temporal's answer over time.
+
+    Precondition `repeated_entity`: with no column whose values recur, there is
+    no entity to compare repeat-vs-one-time behavior for, and the stage would
+    spend its budget rediscovering that every row is its own entity. Unlike
+    `eda_relational`, this precondition has nothing to do with whether temporal
+    found anything, so this stage always gets evaluated on its own terms — the
+    graph does not gate it behind temporal's outcome.
+    """
+    set_log_node(config, "eda_behavioral")
+    skill = get_skill("behavioral")
+    watch = state["watch"]
+
+    ok, reason = skill.satisfied_by(requirement_context(state))
+    if not ok:
+        return _stage_skipped(skill, reason)
+
+    prompt = get_prompt("eda_behavioral")
+    user = prompt.render_user(
+        skill_name=skill.name,
+        method=skill.body,
+        question=watch.question,
+        dimensions=", ".join(watch.dimensions) or "(overall)",
+        min_percent_change=watch.threshold.min_percent_change,
+        min_amount=watch.threshold.min_amount,
+        measure_thresholds=_render_measure_thresholds(watch),
+        control_totals=json.dumps([c.model_dump() for c in watch.control_totals]),
+        semantics=state["semantics"].model_dump_json(indent=2),
+        profile=json.dumps(state.get("profile", {}), indent=2, default=str),
+        univariate_summary=state.get("univariate_summary") or "(none)",
+        relational_summary=state.get("relational_summary") or "(none)",
+        # What temporal already found, so this stage never restates a finding
+        # under a different name — its own SKILL.md "Exclusions" section
+        # depends on being able to see this.
+        existing_findings=_render_findings_for_review(state.get("findings") or [])
+                          or "(nothing emitted yet)",
+    )
+    session, trail = _run_agent(
+        state, config, system=prompt.system, user=user,
+        tools=[RUN_CELL_TOOL, EMIT_FINDING_TOOL],
+        max_iterations=skill.max_iterations or prompt.max_iterations,
+        with_findings=True, section="eda_behavioral", scope=ANSWERING_CHECKS)
+
+    # OR'd against whatever temporal already set, never overwritten blind: both
+    # stages share the one `budget_exhausted` flag, and it is not an append-only
+    # field. If temporal exhausted its budget without a finding, a behavioral
+    # pass that finishes cleanly must not silently clear that signal.
+    exhausted = (_hit_budget(trail) and not session.findings) or bool(state.get("budget_exhausted"))
+    return {
+        "scripts": session.scripts,
+        "invariants": session.invariants,
+        "findings": session.findings,
+        "errors": session.rejections,
+        "budget_exhausted": exhausted,
+        "observations": [
+            f"eda_behavioral: {len(session.scripts)} scripts, "
+            f"{len(session.findings)} findings, {len(session.rejections)} rejected"
+            + (" — BUDGET EXHAUSTED without a conclusion" if exhausted else "")
+        ],
+    }
+
+
 def eda_judge(state: RunState, config: RunnableConfig) -> dict[str, Any]:
     """AGENT, stage 4. Reviews the findings. No tools, by design.
 
@@ -732,7 +796,7 @@ def eda_judge(state: RunState, config: RunnableConfig) -> dict[str, Any]:
 
     Its verdict is advisory in one direction only: it can remove a finding and
     reorder what survives. It cannot promote one, cannot amend a magnitude, and
-    cannot overrule the materiality gate, which runs after it in `brief`. The
+    cannot overrule the threshold gate, which runs after it in `brief`. The
     deterministic checks stay deterministic; what this adds is the judgement
     they cannot make — that a real number is explained by an artifact the
     univariate stage already flagged.

@@ -286,12 +286,20 @@ class PostgresConnector:
     # -- introspection ------------------------------------------------------
 
     def list_tables(self) -> list[str]:
+        """Base tables and views alike. A raw table with no provable grain
+        (duplicate rows, no natural key) is otherwise a permanent dead end —
+        `assert_semantics` will keep rejecting it forever, no matter how the
+        semantics draft is worded, because the duplicates are real. The only
+        fix is a deduplicating or de-fanned-out VIEW with a grain that does
+        hold, defined once by a human with schema-write access; this is what
+        lets the harness discover and describe it exactly like a base table
+        once it exists, with no special case anywhere downstream."""
         with self.conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT table_name
                 FROM information_schema.tables
-                WHERE table_schema = %s AND table_type = 'BASE TABLE'
+                WHERE table_schema = %s AND table_type IN ('BASE TABLE', 'VIEW')
                 ORDER BY table_name
                 """,
                 (self.source_schema,),

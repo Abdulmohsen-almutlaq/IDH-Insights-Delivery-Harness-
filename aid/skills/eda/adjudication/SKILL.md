@@ -1,7 +1,7 @@
 ---
 name: adjudication
 description: Senior review of the findings against what the earlier stages established. Discards only — no code, no amendments.
-stage: 4
+stage: 5
 requires: [findings]
 ---
 
@@ -29,7 +29,7 @@ already checked against its invariants.
 
 ## What you must not do
 
-- **Do not discard a finding for being small.** A deterministic materiality gate
+- **Do not discard a finding for being small.** A deterministic threshold gate
   handles size and it runs after you. Discarding on size here would apply the
   threshold twice, in the wrong unit, by opinion.
 - **Do not rescue a finding.** One you think is understated ships as written.

@@ -250,7 +250,7 @@ function toInput(item: ReviewItem): string {
  * The typed value the API stores.
  *
  * Types are not cosmetic here: writing "false" as a string into `additive`
- * would be truthy to every consumer, and a materiality floor as a string
+ * would be truthy to every consumer, and a threshold as a string
  * silently fails every numeric comparison downstream.
  */
 function fromInput(item: ReviewItem, raw: string): unknown {

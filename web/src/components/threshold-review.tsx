@@ -1,14 +1,14 @@
 import { AlertTriangle, Check, ChevronDown, Loader2, Ruler } from "lucide-react"
 import { useEffect, useState } from "react"
 
-import type { FloorRecommendation, FloorSheet } from "@/lib/api"
+import type { ThresholdRecommendation, ThresholdSheet } from "@/lib/api"
 import { api } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 
 /**
- * Approving a measured materiality floor.
+ * Approving a measured threshold.
  *
- * The absolute floor is the one value in a watch that cannot be read off a
+ * The absolute threshold is the one value in a watch that cannot be read off a
  * schema — it depends on how big the numbers actually are. Left to a model it
  * gets guessed, and this watch set carries the evidence: one watch was gating
  * Brazilian state revenue at 100 BRL, a threshold a quiet afternoon clears.
@@ -19,12 +19,12 @@ import { Button } from "@/components/ui/button"
  * replacing one guess with another would be the same bug wearing a badge.
  *
  * Nothing is applied without a click. The button is "Apply", not "Fix", because
- * where the floor should sit is a judgement about what is worth acting on, and
+ * where the threshold should sit is a judgement about what is worth acting on, and
  * that judgement is not the machine's to make.
  */
-export function FloorReview({ watchId, enabled }: { watchId: string; enabled: boolean }) {
+export function ThresholdReview({ watchId, enabled }: { watchId: string; enabled: boolean }) {
   const [open, setOpen] = useState(false)
-  const [sheet, setSheet] = useState<FloorSheet | null>(null)
+  const [sheet, setSheet] = useState<ThresholdSheet | null>(null)
   const [chosen, setChosen] = useState<Record<string, number>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -34,7 +34,7 @@ export function FloorReview({ watchId, enabled }: { watchId: string; enabled: bo
     if (!open || sheet) return
     setBusy(true)
     api
-      .floors(watchId)
+      .thresholds(watchId)
       .then(setSheet)
       .catch((e: Error) => setError(e.message))
       .finally(() => setBusy(false))
@@ -45,11 +45,11 @@ export function FloorReview({ watchId, enabled }: { watchId: string; enabled: bo
     setBusy(true)
     setError(null)
     try {
-      const floors = Object.entries(chosen).map(([metric, min_absolute_value]) => ({
+      const thresholds = Object.entries(chosen).map(([metric, min_amount]) => ({
         metric,
-        min_absolute_value,
+        min_amount,
       }))
-      setSheet(await api.setFloors(watchId, floors))
+      setSheet(await api.setThresholds(watchId, thresholds))
       setChosen({})
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
@@ -74,7 +74,7 @@ export function FloorReview({ watchId, enabled }: { watchId: string; enabled: bo
           aria-hidden
         />
         <Ruler className="size-3.5" aria-hidden />
-        {open ? "Hide floor check" : "Check these floors against the data"}
+        {open ? "Hide threshold check" : "Check these thresholds against the data"}
       </button>
 
       {open && (
@@ -99,7 +99,7 @@ export function FloorReview({ watchId, enabled }: { watchId: string; enabled: bo
           )}
 
           {sheet?.recommendations.map((rec) => (
-            <FloorRow
+            <ThresholdRow
               key={rec.metric}
               rec={rec}
               picked={chosen[rec.metric] !== undefined}
@@ -117,14 +117,14 @@ export function FloorReview({ watchId, enabled }: { watchId: string; enabled: bo
 
           {sheet && sheet.recommendations.length === 0 && (
             <p className="text-xs text-muted-foreground">
-              This watch declares no control totals, so there is no measure to set a floor for.
+              This watch declares no control totals, so there is no measure to set a threshold for.
             </p>
           )}
 
           {pending > 0 && (
             <Button size="sm" className="h-7 text-xs" onClick={apply} disabled={!enabled || busy}>
               {busy && <Loader2 className="mr-1 size-3 animate-spin" />}
-              Apply {pending} floor{pending > 1 ? "s" : ""}
+              Apply {pending} threshold{pending > 1 ? "s" : ""}
             </Button>
           )}
 
@@ -147,13 +147,13 @@ function fmt(value: number | null, unit: string): string {
   return unit ? `${n} ${unit}` : n
 }
 
-function FloorRow({
+function ThresholdRow({
   rec,
   picked,
   disabled,
   onToggle,
 }: {
-  rec: FloorRecommendation
+  rec: ThresholdRecommendation
   picked: boolean
   disabled: boolean
   onToggle: () => void
@@ -167,7 +167,7 @@ function FloorRow({
         <p className="font-medium">
           {rec.metric}{" "}
           <span className="font-normal text-muted-foreground">
-            floor {fmt(rec.current, rec.unit)}
+            threshold {fmt(rec.current, rec.unit)}
           </span>
         </p>
         <p className="mt-0.5 text-[11px] text-muted-foreground">{rec.explain}</p>
@@ -193,7 +193,7 @@ function FloorRow({
   const tighter = (rec.recommended ?? 0) > (rec.current ?? 0)
   // The empty metric is the watch-level fallback, not a measure. Labelling it
   // with a blank name would read as a bug; it needs its own words.
-  const name = rec.metric === "" ? "fallback floor" : rec.metric
+  const name = rec.metric === "" ? "fallback threshold" : rec.metric
 
   return (
     <div

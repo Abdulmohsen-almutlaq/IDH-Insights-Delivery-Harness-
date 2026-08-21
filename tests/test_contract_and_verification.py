@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from aid.contracts import ControlTotal, Finding, InvariantResult, Materiality, Watch
+from aid.contracts import ControlTotal, Finding, InvariantResult, Threshold, Watch
 from aid.graph.nodes.extract import validate_sql
 from aid.graph.nodes.report import brief, unreconciled_control_totals
 from aid.ports import Deps
@@ -26,7 +26,7 @@ def _watch(**over) -> Watch:
         datasets=["olist_orders", "olist_order_items", "olist_customers"],
         dimensions=["customer_state"],
         required_columns=["customer_state", "month", "revenue"],
-        materiality=Materiality(min_relative_change=0.10, min_absolute_value=5000),
+        threshold=Threshold(min_percent_change=0.10, min_amount=5000),
         control_totals=[ControlTotal(metric="total_revenue", column="revenue", agg="sum")],
     )
     base.update(over)

@@ -48,7 +48,7 @@ function WriteState() {
   return authoringEnabled ? (
     <span
       className="hidden items-center gap-1 rounded border border-amber-500/50 px-2 py-0.5 text-[10px] uppercase tracking-wide text-amber-600 md:inline-flex dark:text-amber-400"
-      title="AID_ENABLE_AUTHORING is set. Drafts can be promoted and materiality floors edited from this browser."
+      title="AID_ENABLE_AUTHORING is set. Drafts can be promoted and thresholds edited from this browser."
     >
       <Pencil className="size-3" aria-hidden />
       authoring on

@@ -18,7 +18,7 @@ from typing import Any, Iterable, Literal
 
 from pydantic import BaseModel, Field
 
-from aid.contracts import ControlTotal, Materiality, Suppression, Watch
+from aid.contracts import ControlTotal, Suppression, Threshold, Watch
 
 Severity = Literal["error", "warning"]
 
@@ -112,7 +112,7 @@ class DraftWatch(BaseModel):
     required_columns: list[str] = Field(default_factory=list)
     time_column: str = ""
     control_totals: list[ControlTotal] = Field(default_factory=list)
-    materiality: Materiality | None = None
+    threshold: Threshold | None = None
     suppression: Suppression = Field(default_factory=Suppression)
     max_extract_rows: int = 5_000_000
 
@@ -134,7 +134,7 @@ class DraftWatch(BaseModel):
             question=self.question,
             datasets=self.datasets,
             dimensions=self.dimensions,
-            materiality=self.materiality or Materiality(min_relative_change=0.10),
+            threshold=self.threshold or Threshold(min_percent_change=0.10),
             control_totals=self.control_totals,
             suppression=self.suppression,
             required_columns=self.required_columns,
@@ -154,7 +154,7 @@ class DraftWatch(BaseModel):
             required_columns=list(watch.required_columns),
             time_column=time_column,
             control_totals=list(watch.control_totals),
-            materiality=watch.materiality,
+            threshold=watch.threshold,
             suppression=watch.suppression,
             max_extract_rows=watch.max_extract_rows,
         )

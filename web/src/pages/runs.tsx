@@ -14,7 +14,7 @@ function headline(run: RunSummary): string {
   if (run.findings.length) return run.findings[0].claim
   if (run.status === "inconclusive") return "Ran out of iterations before answering the question"
   if (run.status === "withheld") return run.aborted_reason ?? "Findings withheld — nothing verified"
-  if (run.status === "nothing_notable") return "No change crossed the materiality threshold"
+  if (run.status === "nothing_notable") return "No change crossed the threshold"
   return run.question ?? "—"
 }
 

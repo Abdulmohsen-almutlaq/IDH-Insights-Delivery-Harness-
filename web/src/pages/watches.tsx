@@ -3,7 +3,7 @@ import { useAsync } from "@/lib/hooks"
 import { useHealth } from "@/lib/health"
 import { EmptyState, ErrorState, LoadingRows } from "@/components/states"
 import { PageHeader } from "@/components/page-header"
-import { FloorReview } from "@/components/floor-review"
+import { ThresholdReview } from "@/components/threshold-review"
 import { RunWatch } from "@/components/run-watch"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 
@@ -15,7 +15,7 @@ export function WatchesPage() {
     <div className="space-y-8">
       <PageHeader
         title="Watches"
-        description="One declarative question each. Materiality and suppression are what stop a scheduled scan from becoming noise."
+        description="One declarative question each. Thresholds and suppression are what stop a scheduled scan from becoming noise."
       />
 
       {loading && <LoadingRows rows={2} />}
@@ -41,20 +41,20 @@ export function WatchesPage() {
               <p className="text-sm">{w.question}</p>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
-              {/* The relative floor is a ratio and means the same for every
-                  measure. The absolute floor is not — it is denominated in the
+              {/* The relative threshold is a ratio and means the same for every
+                  measure. The absolute threshold is not — it is denominated in the
                   measure's own unit, so it is shown per measure, with that
                   unit, rather than as one bare number that reads as universal. */}
               <div>
-                <p className="text-xs text-muted-foreground">Relative floor</p>
+                <p className="text-xs text-muted-foreground">Relative threshold</p>
                 <p className="font-mono tabular-nums">
-                  {w.materiality ? `${(w.materiality.min_relative_change * 100).toFixed(0)}%` : "—"}
+                  {w.threshold ? `${(w.threshold.min_percent_change * 100).toFixed(0)}%` : "—"}
                 </p>
               </div>
 
               <div>
                 <p className="mb-1 text-xs text-muted-foreground">
-                  Absolute floor — in each measure's own unit
+                  Absolute threshold — in each measure's own unit
                 </p>
                 {w.measures && w.measures.length > 0 ? (
                   <div className="space-y-0.5">
@@ -62,7 +62,7 @@ export function WatchesPage() {
                       <p key={m.metric} className="flex flex-wrap items-baseline gap-1.5 text-xs">
                         <code className="rounded bg-muted px-1">{m.metric}</code>
                         <span className="font-mono tabular-nums">
-                          {m.min_absolute_value.toLocaleString()}
+                          {m.min_amount.toLocaleString()}
                         </span>
                         {m.unit ? (
                           <span className="text-muted-foreground">{m.unit}</span>
@@ -84,7 +84,7 @@ export function WatchesPage() {
                   </div>
                 ) : (
                   <p className="font-mono text-xs tabular-nums">
-                    {w.materiality?.min_absolute_value?.toLocaleString() ?? "—"}
+                    {w.threshold?.min_amount?.toLocaleString() ?? "—"}
                   </p>
                 )}
               </div>
@@ -120,7 +120,7 @@ export function WatchesPage() {
               </div>
 
               {w.id && <RunWatch watchId={w.id} enabled={enabled} />}
-              {w.id && <FloorReview watchId={w.id} enabled={enabled} />}
+              {w.id && <ThresholdReview watchId={w.id} enabled={enabled} />}
             </CardContent>
           </Card>
         ))}

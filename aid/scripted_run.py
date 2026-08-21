@@ -105,7 +105,7 @@ for d in cmp.head(4).to_dicts():
 for d in cmp.tail(2).to_dicts():
     print(f"  {{d['customer_state']}}  {{d['rel']*100:+.1f}}%  abs {{d['abs']:+,.0f}} BRL")
 
-# Largest mover that clears BOTH floors, so the emitted finding carries numbers
+# Largest mover that clears BOTH thresholds, so the emitted finding carries numbers
 # this script actually computed.
 material = cmp.filter((pl.col('rel').abs() >= 0.10) & (pl.col('abs').abs() >= 5000))
 top = material.sort(pl.col('rel').abs(), descending=True).head(1).to_dicts()
@@ -125,7 +125,7 @@ def _finding_from(result: dict) -> dict:
 
     Nothing here is invented: the state, magnitude and absolute size are parsed
     out of the AID_TOP line, and the evidence id is the script that produced
-    them. If no state cleared both floors, the arguments name that explicitly
+    them. If no state cleared both thresholds, the arguments name that explicitly
     and emit_finding's own validation rejects the call.
     """
     import json as _json
@@ -135,7 +135,7 @@ def _finding_from(result: dict) -> dict:
     match = _re.search(r"^AID_TOP:\s*(\{.*\})\s*$", stdout, _re.MULTILINE)
     top = _json.loads(match.group(1)) if match else {}
     if not top:
-        return {"claim": "no state cleared the materiality floor",
+        return {"claim": "no state cleared the threshold",
                 "magnitude": 0.0, "absolute_value": 0.0, "direction": "flat",
                 "dimension_values": {}, "evidence_ids": [],
                 "what_would_change_this": "", "recommended_action": ""}
@@ -193,7 +193,7 @@ _olist_scripted_llm = ScriptedLlm(
                        "purpose": "latest complete month vs prior 6-month average, per state"}},
             {"tool": "emit_finding", "input_from": _finding_from},
             {"text": ("Reported the largest mover that clears both the relative and absolute "
-                      "materiality floors.")},
+                      "thresholds.")},
         ],
     },
 )

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 /**
  * A command the operator runs, with a copy button.
  *
- * The fallback for everything the browser will not do. Promotion and floor
+ * The fallback for everything the browser will not do. Promotion and threshold
  * edits are now available in the UI when `AID_ENABLE_AUTHORING` is set, but
  * that is off by default and there is no authentication here — so for a
  * read-only instance, and for every action that stays out of the browser

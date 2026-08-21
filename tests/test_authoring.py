@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from aid.authoring import AuthoringContext, DraftWatch, validate
 from aid.authoring.render import render_watch_yaml, scalar
 from aid.authoring.rules import unresolved_todos, validate_rendered
-from aid.contracts import ControlTotal, Materiality
+from aid.contracts import ControlTotal, Threshold
 
 ADDITIVE = {"columns": {"price": {"additive": True}, "rate": {"additive": False}},
             "grain_keys": ["a", "b"], "never_sum": ["rate"]}
@@ -30,7 +30,7 @@ def _draft(**over) -> DraftWatch:
         dimensions=["region"],
         required_columns=["region", "month", "revenue"],
         time_column="month",
-        materiality=Materiality(min_relative_change=0.1, min_absolute_value=5000),
+        threshold=Threshold(min_percent_change=0.1, min_amount=5000),
         control_totals=[ControlTotal(metric="total", column="revenue", agg="sum",
                                      dataset="sales", source_column="price")],
     )
@@ -169,15 +169,27 @@ def test_an_undocumented_dataset_cannot_be_watched():
 
 
 # --------------------------------------------------------------------------
-# materiality
+# threshold
 # --------------------------------------------------------------------------
 
 
-def test_a_zero_absolute_floor_is_rejected():
-    """`min_absolute_value` defaults to 0.0, which is not a floor — a 40% move
+def test_a_zero_absolute_threshold_is_rejected():
+    """`min_amount` defaults to 0.0, which is not a threshold — a 40% move
     on a base of three clears a relative-only gate forever."""
-    draft = _draft(materiality=Materiality(min_relative_change=0.1))
-    assert "materiality" in _rules_firing(validate(draft, _ctx()))
+    draft = _draft(threshold=Threshold(min_percent_change=0.1))
+    assert "threshold" in _rules_firing(validate(draft, _ctx()))
+
+
+def test_a_percent_scale_number_is_rejected_as_a_fraction_mistake():
+    """min_percent_change is a fraction — 0.08 means 8%. Writing 8 (or 20, or
+    100) reads as a plausible percentage to a human or a model but produces a
+    threshold requiring an 800%/2000%/10000% move, which is silently dead
+    rather than obviously wrong. This is the mistake three real drafted
+    watches made before this rule existed to catch it."""
+    draft = _draft(threshold=Threshold(min_percent_change=20.0, min_amount=5000))
+    report = validate(draft, _ctx())
+    assert "threshold" in _rules_firing(report)
+    assert any("fraction, not a percentage" in d.message for d in report.diagnostics)
 
 
 # --------------------------------------------------------------------------

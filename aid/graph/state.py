@@ -49,6 +49,11 @@ class RunState(TypedDict, total=False):
 
     # --- step 5-6: semantics ----------------------------------------------
     semantics: SemanticsContract | None
+    # Why `semantics` is None, when a model answered but its answer failed
+    # SemanticsContract's own validators. Without this the gate can only say
+    # "no contract produced", and the retry is asked to fix a fault it was
+    # never told about. Overwritten every attempt; cleared on success.
+    contract_error: str | None
 
     # --- step 7: attested profile -----------------------------------------
     profile: dict[str, Any]
@@ -79,6 +84,13 @@ class RunState(TypedDict, total=False):
     # --- step 11-12: adjudication, verification and output -----------------
     invariants: Annotated[list[InvariantResult], operator.add]
     findings: Annotated[list[Finding], operator.add]
+
+    # Things a deterministic check noticed and deliberately let through. Kept
+    # apart from `errors` because they are not failures and must not read as
+    # a correction to any agent, and apart from `observations` because those
+    # are console narration that nothing persists — a warning has to survive
+    # into run.json or the check that raised it recorded nothing at all.
+    warnings: Annotated[list[str], operator.add]
 
     # The judge's verdict, keyed by index into `findings`. Kept beside the
     # findings rather than applied to them: a discarded finding still happened,
@@ -113,6 +125,40 @@ def retry_count(state: RunState, gate: str) -> int:
     return (state.get("retries") or {}).get(gate, 0)
 
 
+def last_failed_gate(state: RunState) -> str | None:
+    """Which gate last ran and rejected, or None if the last one passed."""
+    last = state.get("last_gate") or {}
+    if not last.get("name") or last.get("passed"):
+        return None
+    return str(last["name"])
+
+
+def last_rejection(state: RunState, gate: str | None = None) -> list[str]:
+    """The full problem list from the most recent gate rejection.
+
+    `state["errors"]` is append-only for the whole run, so slicing its tail
+    can cut a single rejection's problem list in half once retries pile up —
+    dropping the structural problem ("not a SELECT") in favour of a cosmetic
+    one that happened to be appended later. Worse across gates: a
+    `validate_sql` failure that was subsequently fixed stays in `errors`
+    forever, so a tail slice can hand `derive_semantics` a SQL complaint on
+    its FIRST attempt, under a heading announcing its previous contract was
+    rejected. There was no previous contract.
+
+    `last_gate` is overwritten each time any gate runs, so its `problems` is
+    always exactly what the last attempt failed on — nothing more, nothing
+    truncated, nothing from another gate. Pass `gate` to also require that
+    the last gate to run was that one; leave it None (the abort node) to ask
+    "why did whichever gate just ran say no".
+    """
+    last = state.get("last_gate") or {}
+    if not last.get("name") or last.get("passed"):
+        return []
+    if gate is not None and last.get("name") != gate:
+        return []
+    return list(last.get("problems") or [])
+
+
 def new_run_state(run_id: str, watch: Watch) -> RunState:
     return RunState(
         run_id=run_id,
@@ -123,6 +169,7 @@ def new_run_state(run_id: str, watch: Watch) -> RunState:
         manifest=None,
         schema=[],
         semantics=None,
+        contract_error=None,
         profile={},
         control_totals_expected={},
         univariate_summary=None,
@@ -135,6 +182,7 @@ def new_run_state(run_id: str, watch: Watch) -> RunState:
         observations=[],
         invariants=[],
         findings=[],
+        warnings=[],
         brief=None,
         last_gate={},
         retries={},

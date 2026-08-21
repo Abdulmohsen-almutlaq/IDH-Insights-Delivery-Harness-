@@ -155,14 +155,51 @@ def catalog_facts(catalog: Any) -> str:
     return "\n".join(lines)
 
 
+def _draft_for_prompt(overview: Overview | None) -> str:
+    """The running draft as the model sees it mid-loop — plain field dump, not
+    the on-disk YAML. `render_overview_yaml`'s header and status comments are
+    for a human reading the file later; showing them back to the model here
+    would read as an instruction rather than its own last answer."""
+    if overview is None:
+        return "(none yet — this is the first table)"
+    lines = [
+        f"what_this_is: {overview.what_this_is}",
+        f"the_spine: {overview.the_spine}",
+        f"where_the_money_is: {overview.where_the_money_is}",
+        f"the_time_axis: {overview.the_time_axis}",
+        "known_traps:",
+    ]
+    lines += [f"  - {trap}" for trap in overview.known_traps] or ["  (none yet)"]
+    lines.append("table_roles:")
+    lines += [f"  {name}: {role}" for name, role in sorted(overview.table_roles.items())]
+    return "\n".join(lines)
+
+
 def generate_overview(catalog: Any, llm: Any) -> Overview:
-    """One model call. Cheap, and reused by every table description after."""
+    """One model call per table, each refining the last — not one shot over
+    the whole schema. A single call asked to characterise every table at once
+    spreads its attention thin and never revisits an early guess; looping lets
+    table N correct what table 1 got wrong, and each call reasons about one
+    table's evidence instead of all of them at once."""
     from aid.prompts import get_prompt
 
     prompt = get_prompt("database_overview")
-    user = prompt.render_user(facts=catalog_facts(catalog),
-                              tables=", ".join(t.name for t in catalog.tables))
-    return llm.structured(system=prompt.system, user=user, schema=Overview)
+    facts = catalog_facts(catalog)
+    tables = catalog.tables
+    if not tables:
+        return Overview()
+
+    draft: Overview | None = None
+    for index, table in enumerate(tables, start=1):
+        user = prompt.render_user(
+            facts=facts,
+            draft=_draft_for_prompt(draft),
+            table_name=table.name,
+            table_index=str(index),
+            table_total=str(len(tables)),
+        )
+        draft = llm.structured(system=prompt.system, user=user, schema=Overview)
+    return draft
 
 
 # -- reading and writing ---------------------------------------------------

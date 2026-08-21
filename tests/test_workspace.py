@@ -1,7 +1,7 @@
 """Per-profile data separation, and the duplication it replaced.
 
 Six modules each declared their own copy of these paths and they had already
-drifted — `aid/materiality.py` resolved `runs` against the working directory
+drifted — `aid/threshold.py` resolved `runs` against the working directory
 while everything else resolved against the repo. The first test here is the one
 that would have caught that.
 """
@@ -29,9 +29,9 @@ def _no_ambient_profile(monkeypatch):
 
 def test_every_module_agrees_on_where_runs_live():
     """The drift that motivated this module: `Path("runs")` in one place and
-    `REPO / "runs"` in five others meant floor recommendations silently found
+    `REPO / "runs"` in five others meant threshold recommendations silently found
     nothing whenever the process ran from another directory."""
-    for name in ("aid.materiality", "aid.retention", "aid.runner"):
+    for name in ("aid.threshold", "aid.retention", "aid.runner"):
         module = importlib.import_module(name)
         assert module.RUNS_DIR == workspace.runs_dir(), name
 
@@ -39,7 +39,7 @@ def test_every_module_agrees_on_where_runs_live():
 def test_every_runs_dir_is_absolute():
     """A relative path is resolved against the working directory, which is
     whatever the operator happened to be in."""
-    for name in ("aid.materiality", "aid.retention", "aid.runner"):
+    for name in ("aid.threshold", "aid.retention", "aid.runner"):
         assert importlib.import_module(name).RUNS_DIR.is_absolute(), name
 
 

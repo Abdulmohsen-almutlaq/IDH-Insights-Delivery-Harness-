@@ -6,7 +6,7 @@
  * is not a secret and is not pretending to be one.
  *
  * What is writable: draft review decisions, draft promotion, and a promoted
- * watch's materiality floors. What is not, and will not be until there is an
+ * watch's thresholds. What is not, and will not be until there is an
  * auth story: a watch's question, its datasets, its control totals, deleting
  * anything, and triggering a run.
  */
@@ -102,15 +102,15 @@ export interface ScriptDetail {
   meta: Record<string, unknown>;
 }
 
-/** One measure's floor, with the unit the absolute half is denominated in.
+/** One measure's threshold, with the unit the absolute half is denominated in.
  *  Resolved server-side: the unit lives in the SOURCE table's semantics, two
  *  hops from the watch, and the browser cannot read those files. */
-export interface MeasureFloor {
+export interface MeasureThreshold {
   metric: string;
   column: string;
   unit: string;
-  min_relative_change: number;
-  min_absolute_value: number;
+  min_percent_change: number;
+  min_amount: number;
   /** False when this measure is riding on the watch-level default, which may
    *  be denominated in a different measure's unit. */
   overridden: boolean;
@@ -124,25 +124,25 @@ export interface Watch {
   datasets?: string[];
   dimensions?: string[];
   required_columns?: string[];
-  materiality?: {
-    min_relative_change: number;
-    min_absolute_value: number;
-    per_measure?: Record<string, { min_relative_change?: number; min_absolute_value?: number }>;
+  threshold?: {
+    min_percent_change: number;
+    min_amount: number;
+    per_measure?: Record<string, { min_percent_change?: number; min_amount?: number }>;
   };
-  measures?: MeasureFloor[];
+  measures?: MeasureThreshold[];
   control_totals?: { metric: string; column: string; agg: string; tolerance: number }[];
   suppression?: { repeat_window_days: number };
   error?: string;
 }
 
-/** A floor proposed from measured data, awaiting approval. */
-export interface FloorRecommendation {
+/** A threshold proposed from measured data, awaiting approval. */
+export interface ThresholdRecommendation {
   metric: string;
   column: string;
   unit: string;
   /** "measured" — read off a previous run's extract at the finding grain.
    *  "unmeasurable" — the watch has never run, so there is nothing to measure.
-   *  Never blur them: a guessed floor is what this exists to replace. */
+   *  Never blur them: a guessed threshold is what this exists to replace. */
   basis: "measured" | "unmeasurable";
   current: number | null;
   recommended: number | null;
@@ -151,15 +151,15 @@ export interface FloorRecommendation {
   groups: number;
   percentiles: Record<string, number>;
   source_run: string | null;
-  /** Whether accepting would actually move the floor. */
+  /** Whether accepting would actually move the threshold. */
   changed: boolean;
 }
 
-export interface FloorSheet {
+export interface ThresholdSheet {
   watch_id: string;
-  min_relative_change: number;
-  min_absolute_value: number;
-  recommendations: FloorRecommendation[];
+  min_percent_change: number;
+  min_amount: number;
+  recommendations: ThresholdRecommendation[];
   actionable: number;
   warnings?: Diagnostic[];
 }
@@ -265,8 +265,8 @@ export interface CatalogOverview {
   tables: CatalogTable[]
 }
 
-/** Per-watch summary of whether its floors match the data. */
-export interface FloorStatus {
+/** Per-watch summary of whether its thresholds match the data. */
+export interface ThresholdStatus {
   watch_id: string
   actionable: number
   unmeasurable: number
@@ -277,7 +277,7 @@ export interface AdminOverview {
   catalog: CatalogOverview | null
   watches: LintEntry[]
   drafts: { watches: DraftWatchEntry[]; semantics: DraftSemanticsEntry[] }
-  floors: FloorStatus[]
+  thresholds: ThresholdStatus[]
   counts: {
     watches: number
     watches_failing: number
@@ -288,8 +288,8 @@ export interface AdminOverview {
     draft_watches: number
     draft_semantics: number
     unresolved: number
-    /** Measures whose floor the data disagrees with, across all watches. */
-    floors_off: number
+    /** Measures whose threshold the data disagrees with, across all watches. */
+    thresholds_off: number
   }
 }
 
@@ -595,15 +595,15 @@ export const api = {
       {},
       "POST",
     ),
-  floors: (watchId: string) =>
-    get<FloorSheet>(`/api/admin/watches/${encodeURIComponent(watchId)}/floors`),
-  setFloors: (
+  thresholds: (watchId: string) =>
+    get<ThresholdSheet>(`/api/admin/watches/${encodeURIComponent(watchId)}/thresholds`),
+  setThresholds: (
     watchId: string,
-    floors: { metric: string; min_absolute_value: number }[],
+    thresholds: { metric: string; min_amount: number }[],
   ) =>
-    send<FloorSheet>(
-      `/api/admin/watches/${encodeURIComponent(watchId)}/floors`,
-      { floors },
+    send<ThresholdSheet>(
+      `/api/admin/watches/${encodeURIComponent(watchId)}/thresholds`,
+      { thresholds },
       "PUT",
     ),
   runnable: (watchId: string) =>
@@ -650,7 +650,7 @@ export const STATUS: Record<
   delivered: {
     label: "Finding delivered",
     tone: "good",
-    help: "Findings cleared the materiality gate and every figure reconciled.",
+    help: "Findings cleared the threshold gate and every figure reconciled.",
   },
   nothing_notable: {
     label: "Nothing notable",

@@ -18,7 +18,7 @@ import type {
   DraftSemanticsEntry,
   DraftWatchEntry,
   FanoutPair,
-  FloorStatus,
+  ThresholdStatus,
   LintEntry,
 } from "@/lib/api"
 import { api } from "@/lib/api"
@@ -333,22 +333,22 @@ function CatalogFreshness({ catalog }: { catalog: CatalogOverview | null }) {
 }
 
 /**
- * Which watches are gated by a floor the data disagrees with.
+ * Which watches are gated by a threshold the data disagrees with.
  *
  * The detail and the approve button live on the Watches page; this is the
- * pointer, because "what needs a human" is this page's whole job and a floor
+ * pointer, because "what needs a human" is this page's whole job and a threshold
  * set 80x too low is the kind of defect that produces a weekly report nobody
  * reads rather than an error anyone sees.
  */
-function FloorSummary({ floors }: { floors: FloorStatus[] }) {
-  const off = floors.filter((f) => f.actionable > 0)
-  const unmeasured = floors.filter((f) => f.actionable === 0 && f.unmeasurable > 0)
+function ThresholdSummary({ thresholds }: { thresholds: ThresholdStatus[] }) {
+  const off = thresholds.filter((f) => f.actionable > 0)
+  const unmeasured = thresholds.filter((f) => f.actionable === 0 && f.unmeasurable > 0)
   if (off.length === 0 && unmeasured.length === 0) return null
 
   return (
     <Alert>
       <Ruler className="size-4" />
-      <AlertTitle>Materiality floors</AlertTitle>
+      <AlertTitle>Thresholds</AlertTitle>
       <AlertDescription className="space-y-1.5">
         {off.map((f) => (
           <p key={f.watch_id}>
@@ -356,13 +356,13 @@ function FloorSummary({ floors }: { floors: FloorStatus[] }) {
             <strong>
               {f.actionable} of {f.measures}
             </strong>{" "}
-            measure(s) have a floor the last run's data disagrees with. Open it under Watches to see
+            measure(s) have a threshold the last run's data disagrees with. Open it under Watches to see
             the measured value and approve or reject it.
           </p>
         ))}
         {unmeasured.map((f) => (
           <p key={f.watch_id} className="text-muted-foreground">
-            <code className="rounded bg-muted px-1">{f.watch_id}</code> — never run, so its floor
+            <code className="rounded bg-muted px-1">{f.watch_id}</code> — never run, so its threshold
             cannot be measured. No number is proposed for it.
           </p>
         ))}
@@ -489,7 +489,7 @@ export function AdminPage() {
     <div className="space-y-8">
       <PageHeader
         title="Admin"
-        description="What needs a human. Drafts can be reviewed and promoted here, and a watch's materiality floors can be corrected. Nothing else is writable — not a question, not a dataset, not a control total — because this service has no authentication."
+        description="What needs a human. Drafts can be reviewed and promoted here, and a watch's thresholds can be corrected. Nothing else is writable — not a question, not a dataset, not a control total — because this service has no authentication."
         action={
           <Button variant="ghost" size="sm" onClick={reload} disabled={loading} className="text-xs">
             <RefreshCw className={`mr-1.5 size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
@@ -542,15 +542,15 @@ export function AdminPage() {
             />
             <Stat
               icon={Ruler}
-              label="Floors off the data"
-              value={data.counts.floors_off}
+              label="Thresholds off the data"
+              value={data.counts.thresholds_off}
               hint={
-                data.counts.floors_off > 0
-                  ? "measured against a past run — a floor set too low reports every period forever"
-                  : "every measured floor matches the scale of its data"
+                data.counts.thresholds_off > 0
+                  ? "measured against a past run — a threshold set too low reports every period forever"
+                  : "every measured threshold matches the scale of its data"
               }
-              tone={data.counts.floors_off > 0 ? "warn" : "good"}
-              href="#floors"
+              tone={data.counts.thresholds_off > 0 ? "warn" : "good"}
+              href="#thresholds"
             />
           </section>
 
@@ -560,8 +560,8 @@ export function AdminPage() {
           <DatabaseOverviewEditor enabled={enabled} />
 
           <CatalogFreshness catalog={data.catalog} />
-          <div id="floors" className="scroll-mt-20">
-            <FloorSummary floors={data.floors} />
+          <div id="thresholds" className="scroll-mt-20">
+            <ThresholdSummary thresholds={data.thresholds} />
           </div>
 
           {!data.catalog && (

@@ -1,0 +1,49 @@
+# GENERATED DRAFT — not runnable until promoted.
+#
+# `_`-prefixed files are skipped by the runner and the CLI, so this file is
+# structurally inert until `aid watch promote` renames it. Review is a rename,
+# not a convention anyone can forget.
+#
+#
+# Monitor total freight_value from olist_order_items, aggregated across all
+# line items, comparing a trailing 12-month window against the prior
+# 12-month window using shipping_limit_date as the time column.
+# Freight_value is additive and safe to sum at this table's grain. An
+# absolute floor of R$ 10,000 avoids firing on small but volatile moves,
+# while the 3% relative threshold captures material shifts in total freight.
+# Any review marker below blocks promotion until a human resolves it.
+
+id: olist_total_freight_value_shift
+schedule: 0 8 1 * *                # long horizon — set by the button, not the model
+question: >-
+  Did total freight value shift materially versus the prior 12 months?
+
+datasets: [olist_order_items]      # chosen by rule from proven join cardinality
+dimensions: []
+
+# The extract's output contract. The model writes the SQL; the watch owns the
+# column names, because control totals, dimensions and the time axis all refer
+# to them by name. validate_sql rejects a SELECT that does not alias to these.
+required_columns: [shipping_limit_date, freight_value]
+
+threshold:
+  min_percent_change: 0.4023       # PROVEN against 98 group-periods: median move 17.5%, p75 40.2%
+  # PROVEN: per-period group totals p25 12,564, median 20,689
+  # Below this a move is too small to act on regardless of its percentage.
+  # Leaving it at 0 means a 40% swing on a negligible base fires forever.
+  min_amount: 12563.8275
+
+control_totals:
+  # Computed by the harness from the extract and never shown to the agent.
+  # The agent reports its own figure; a mismatch means its aggregation is wrong.
+  - metric: total_freight_value
+    column: freight_value          # column in the EXTRACT
+    agg: sum
+    tolerance: 0.001
+    dataset: olist_order_items
+    source_column: freight_value   # what the additivity gate follows
+
+suppression:
+  repeat_window_days: 14           # same finding stays quiet this long
+
+max_extract_rows: 500000

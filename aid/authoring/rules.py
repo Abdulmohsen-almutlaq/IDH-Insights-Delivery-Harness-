@@ -347,60 +347,78 @@ def _fanout(draft: DraftWatch, ctx: AuthoringContext) -> Iterator[Diagnostic]:
 
 
 # --------------------------------------------------------------------------
-# Materiality
+# Threshold
 # --------------------------------------------------------------------------
 
 
-@rule("materiality", "Both floors are set, so the watch can stop firing.")
-def _materiality(draft: DraftWatch, ctx: AuthoringContext) -> Iterator[Diagnostic]:
-    """`min_absolute_value` defaults to 0.0, which is not a floor — a 40% move
-    on a base of three reais clears a relative-only gate forever. The dual floor
+# A relative threshold beneath this is not a threshold, it is an "always" — and one
+# above it is a watch that has decided never to fire. Both are outside anything
+# a measurement could justify. Shared with loop.py's own grounded-threshold gate
+# so both authoring paths enforce the identical bound, not two similar ones.
+MIN_SANE_RELATIVE = 0.005
+MAX_SANE_RELATIVE = 2.0
+
+
+@rule("threshold", "Both thresholds are set, so the watch can stop firing.")
+def _threshold(draft: DraftWatch, ctx: AuthoringContext) -> Iterator[Diagnostic]:
+    """`min_amount` defaults to 0.0, which is not a threshold — a 40% move
+    on a base of three reais clears a relative-only gate forever. The dual threshold
     is the difference between a watch that reports and one that spams."""
-    m = draft.materiality
+    m = draft.threshold
     if m is None:
-        yield _err("materiality", "no materiality block; the watch has no floor at all")
+        yield _err("threshold", "no threshold block; the watch has no threshold at all")
         return
-    if m.min_relative_change <= 0:
-        yield _err("materiality",
-                   f"min_relative_change is {m.min_relative_change}; every change clears it")
-    if m.min_absolute_value <= 0:
-        yield _err("materiality",
-                   "min_absolute_value is 0, so a large relative move on a negligible base "
+    if m.min_percent_change <= 0:
+        yield _err("threshold",
+                   f"min_percent_change is {m.min_percent_change}; every change clears it")
+    elif not MIN_SANE_RELATIVE <= m.min_percent_change <= MAX_SANE_RELATIVE:
+        # The likeliest real mistake, not a hypothetical: min_percent_change is a
+        # FRACTION (0.08 = 8%), and a model or a human free-typing a threshold
+        # reaches for the percent-looking number (8, or 20) instead. That value
+        # sails past the "> 0" check above and produces a watch that requires an
+        # 800% or 2000% move to ever fire — silently dead, not obviously so.
+        yield _err("threshold",
+                   f"min_percent_change {m.min_percent_change} is outside the sane "
+                   f"range {MIN_SANE_RELATIVE}..{MAX_SANE_RELATIVE}. It is a fraction, "
+                   f"not a percentage — 8% is 0.08, not 8.")
+    if m.min_amount <= 0:
+        yield _err("threshold",
+                   "min_amount is 0, so a large relative move on a negligible base "
                    "still fires. Set it to the smallest move worth a human's attention, in "
                    "the measure's own unit")
 
-    for metric, floor in (m.per_measure or {}).items():
-        if floor.min_relative_change is not None and floor.min_relative_change <= 0:
-            yield _err("materiality",
-                       f"per_measure.{metric}.min_relative_change is "
-                       f"{floor.min_relative_change}; every change clears it")
-        if floor.min_absolute_value is not None and floor.min_absolute_value <= 0:
-            yield _err("materiality",
-                       f"per_measure.{metric}.min_absolute_value is "
-                       f"{floor.min_absolute_value}, which is not a floor")
+    for metric, threshold in (m.per_measure or {}).items():
+        if threshold.min_percent_change is not None and threshold.min_percent_change <= 0:
+            yield _err("threshold",
+                       f"per_measure.{metric}.min_percent_change is "
+                       f"{threshold.min_percent_change}; every change clears it")
+        if threshold.min_amount is not None and threshold.min_amount <= 0:
+            yield _err("threshold",
+                       f"per_measure.{metric}.min_amount is "
+                       f"{threshold.min_amount}, which is not a threshold")
 
 
-@rule("materiality_units", "Each measure is gated by a floor in its own unit.")
-def _materiality_units(draft: DraftWatch, ctx: AuthoringContext) -> Iterator[Diagnostic]:
-    """One absolute floor cannot serve two measures with different units.
+@rule("threshold_units", "Each measure is gated by a threshold in its own unit.")
+def _threshold_units(draft: DraftWatch, ctx: AuthoringContext) -> Iterator[Diagnostic]:
+    """One absolute threshold cannot serve two measures with different units.
 
-    `min_absolute_value` is denominated in the measure's own unit, so a watch
+    `min_amount` is denominated in the measure's own unit, so a watch
     reporting revenue in BRL *and* a customer count is gating one of them
     against a number that means nothing — 100 reais and 100 customers are
     unrelated thresholds. A warning rather than an error: it is a real defect,
     but every watch written before `per_measure` existed has it, and failing
     them all at load would be worse than flagging it.
     """
-    m = draft.materiality
+    m = draft.threshold
     if m is None or len(draft.control_totals) < 2:
         return
     uncovered = sorted({ct.metric for ct in draft.control_totals} - set(m.per_measure or {}))
     if len(uncovered) > 1:
-        yield _warn("materiality_units",
-                    f"{len(draft.control_totals)} measures share one absolute floor of "
-                    f"{m.min_absolute_value}, but that number is in one measure's unit. "
-                    f"Give {', '.join(uncovered)} their own floors under "
-                    f"`materiality.per_measure`")
+        yield _warn("threshold_units",
+                    f"{len(draft.control_totals)} measures share one absolute threshold of "
+                    f"{m.min_amount}, but that number is in one measure's unit. "
+                    f"Give {', '.join(uncovered)} their own thresholds under "
+                    f"`threshold.per_measure`")
 
 
 # --------------------------------------------------------------------------

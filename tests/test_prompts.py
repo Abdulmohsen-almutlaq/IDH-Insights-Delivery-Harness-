@@ -12,7 +12,7 @@ from aid.prompts import get_prompt, result_marker
 
 ALL_PROMPTS = ["plan_extract", "derive_semantics",
                "eda_univariate", "eda_relational", "eda_temporal", "eda_judge",
-               "describe_table", "select_tables", "draft_watch", "ground_floors"]
+               "describe_table", "select_tables", "draft_watch", "ground_thresholds"]
 
 # The three EDA stages that run code. `eda_judge` is deliberately absent: it has
 # no tools, so a sandbox contract in its system text would describe a capability

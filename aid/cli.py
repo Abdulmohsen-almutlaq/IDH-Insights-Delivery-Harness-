@@ -342,12 +342,12 @@ def run(
 def watches() -> None:
     """List declared watches."""
     table = Table(show_header=True, header_style="bold")
-    table.add_column("id"); table.add_column("schedule"); table.add_column("floor")
+    table.add_column("id"); table.add_column("schedule"); table.add_column("threshold")
     table.add_column("question", overflow="fold")
     for name in _watch_ids():
         w = yaml.safe_load((WATCH_DIR / f"{name}.yaml").read_text(encoding="utf-8"))
         table.add_row(name, w.get("schedule", ""),
-                      f"{w['materiality']['min_relative_change']:.0%}",
+                      f"{w['threshold']['min_percent_change']:.0%}",
                       " ".join(w["question"].split()))
     console.print(table)
     if (WATCH_DIR / "_template.yaml").exists():
@@ -1078,6 +1078,140 @@ def watch_new(
     console.print(f"     -> {path.relative_to(REPO)}")
     console.print(f"\n[dim]review it, resolve every TODO(review), then:[/] "
                   f"aid watch promote {outcome.draft.id}")
+
+
+@watch_app.command("bootstrap")
+def watch_bootstrap(
+    count: int = typer.Option(3, "--count", min=1, help="How many watches to draft and promote."),
+) -> None:
+    """Draft and promote a starter set of watches from proven suggestions.
+
+    For a fresh connection with no watches yet: `aid catalog build` and
+    `aid catalog describe` have to have run first, same as `aid watch new`.
+    From there this needs no question typed in — candidates come from
+    `aid.authoring.suggest`, which proposes shapes from proven column
+    cardinality and join safety, not from a model guessing at tables.
+
+    The first candidate is a single-table question where possible; the rest
+    are multi-table. That split matters for more than variety: a single-table
+    measure and time axis can be probed directly, so its threshold gets
+    GROUNDED against the real measured volatility. A multi-table shape would
+    need the join reproduced outside the extract step to probe safely, so its
+    threshold is generated and flagged for review instead — this command
+    reports which happened for each watch, it does not paper over the
+    difference.
+
+    Every watch goes through the same loop `aid watch new` uses for suggestion
+    buttons in the UI: propose, lint, probe, ground the threshold, verify,
+    then render and promote — no separate code path invented for this command.
+    Already-promoted table combinations are skipped so re-running this adds
+    watches rather than repeating ones you have.
+    """
+    from aid.authoring import (
+        AuthoringContext,
+        PromotionRefused,
+        author_from_suggestion,
+        provenance_for,
+        render_watch_yaml,
+        suggest,
+        unresolved_todos,
+        watch_ids,
+        watch_promotion,
+        write_watch_draft,
+    )
+    from aid.authoring.suggest import Suggestion
+    from aid.catalog import load_catalog
+    from aid.db import PostgresConnector
+    from aid.llm import make_llm
+
+    cat = load_catalog()
+    if cat is None:
+        err.print("no catalog. Run: aid catalog build")
+        raise typer.Exit(1)
+
+    documented = [t.name for t in cat.tables if AuthoringContext.load().semantics_for(t.name)]
+    if not documented:
+        err.print("no tables have promoted semantics. Run: aid catalog describe")
+        raise typer.Exit(1)
+
+    # Tables an existing promoted watch already extracts from. Not a perfect
+    # duplicate check — two different questions can share a table set — but it
+    # is what stops a re-run from proposing the same shape suggest() already
+    # covered, without hand-parsing what each watch's SELECT actually reads.
+    used_tables: set[frozenset[str]] = set()
+    for path in sorted(WATCH_DIR.glob("*.yaml")):
+        if path.name.startswith("_"):
+            continue
+        try:
+            loaded = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError:
+            continue
+        if isinstance(loaded, dict) and loaded.get("datasets"):
+            used_tables.add(frozenset(loaded["datasets"]))
+
+    candidates = [s for s in suggest(cat) if s.available
+                 and frozenset(s.tables) not in used_tables]
+    general = [s for s in candidates if len(s.tables) == 1]
+    advanced = [s for s in candidates if len(s.tables) > 1]
+
+    picks: list[Suggestion] = []
+    if general:
+        picks.append(general.pop(0))
+    picks.extend(advanced[: max(0, count - len(picks))])
+    # A shortfall (too few candidates, or every table already watched) is
+    # reported, not padded with a duplicate — a duplicate watch is worse than
+    # one fewer.
+    if len(picks) < count:
+        console.print(f"[yellow]only {len(picks)} unused candidate(s) available "
+                      f"(asked for {count})[/]")
+
+    llm = make_llm()
+    results: list[tuple[str, str, bool]] = []
+    with PostgresConnector() as db:
+        for suggestion in picks:
+            ctx = AuthoringContext.load(existing_watch_ids=watch_ids())
+            outcome = author_from_suggestion(suggestion, ctx, llm, conn=db.conn)
+
+            if not outcome.ok:
+                results.append((suggestion.question, f"stopped at {outcome.stopped_at}", False))
+                continue
+
+            # `grounded_thresholds` is what drops the min_amount TODO(review)
+            # marker once the threshold gate has actually accepted a measured
+            # value — a general (single-table, probeable) suggestion gets this;
+            # an advanced (multi-table) one cannot be safely probed, so its
+            # threshold is the model's own guess and keeps the marker.
+            text = render_watch_yaml(outcome.draft, provenance=provenance_for(outcome),
+                                     grounded_thresholds=outcome.grounded)
+            write_watch_draft(outcome.draft.id, text)
+
+            # `promote` refuses on principle while any TODO(review) remains —
+            # that marker is the one thing standing between a guessed threshold
+            # and a live watch. This command does not override that: an
+            # ungrounded watch stays a draft, same as `aid watch new` leaves one,
+            # and is reported as needing a human before it can run.
+            if unresolved_todos(text):
+                results.append((outcome.draft.id, "drafted — threshold needs review, "
+                                                   f"then: aid watch promote {outcome.draft.id}",
+                                False))
+                continue
+
+            try:
+                watch_promotion(outcome.draft.id).apply()
+            except PromotionRefused as refusal:
+                results.append((outcome.draft.id, f"drafted but not promoted — "
+                                                   f"{len(refusal.report.errors)} error(s) on review",
+                                False))
+                continue
+
+            results.append((outcome.draft.id, "promoted, grounded threshold", True))
+
+    console.print()
+    for name, status, ok in results:
+        marker = OK if ok else "[yellow]![/]"
+        console.print(f"{marker}  [bold]{name}[/]  — {status}")
+    console.print(f"\n[dim]{sum(1 for *_, ok in results if ok)} of "
+                  f"{len(results)} attempted watch(es) promoted.[/]")
 
 
 @watch_app.command("promote")

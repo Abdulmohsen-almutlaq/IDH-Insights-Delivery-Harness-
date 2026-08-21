@@ -1,9 +1,9 @@
 """Where this installation's data lives. One definition, profile-aware.
 
 Six modules each declared their own `RUNS_DIR`, and they had already drifted:
-`aid/materiality.py` used `Path("runs")` — relative to the working directory —
+`aid/threshold.py` used `Path("runs")` — relative to the working directory —
 while everything else resolved against the repo. Run the API from anywhere but
-the repo root and floor recommendations silently found no previous extract and
+the repo root and threshold recommendations silently found no previous extract and
 returned nothing. No error, no log line, just a feature that quietly stopped
 working. That is the cost of a constant defined in more than one place, and it
 is why this module exists even before tenancy does.

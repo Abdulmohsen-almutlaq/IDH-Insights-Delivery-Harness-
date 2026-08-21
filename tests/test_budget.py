@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from aid.contracts import ControlTotal, InvariantResult, Materiality, ScriptRecord, Watch
+from aid.contracts import ControlTotal, InvariantResult, Threshold, ScriptRecord, Watch
 from aid.graph.nodes.analysis import _AnalysisSession, _hit_budget
 from aid.graph.nodes.report import brief
 from aid.ports import Deps
@@ -18,7 +18,7 @@ from aid.ports import Deps
 WATCH = Watch(
     id="w", schedule="0 8 * * MON", question="did revenue move?",
     datasets=["orders"], dimensions=["region"], required_columns=["region", "revenue"],
-    materiality=Materiality(min_relative_change=0.10, min_absolute_value=5000),
+    threshold=Threshold(min_percent_change=0.10, min_amount=5000),
     control_totals=[ControlTotal(metric="total_revenue", column="revenue", agg="sum")],
 )
 

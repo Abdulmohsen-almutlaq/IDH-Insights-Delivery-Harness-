@@ -215,6 +215,17 @@ def write_run_summary(run_dir: Path, state: dict[str, Any], logger: ContextLogge
         "findings": [f.model_dump(mode="json") for f in (state.get("findings") or [])],
         "invariants": [i.model_dump(mode="json") for i in invariants],
         "invariant_failures": sum(1 for i in invariants if not i.passed),
+        # What a deterministic check noticed and let through anyway — grain
+        # drift, today. A check that only "records" something into a list
+        # nothing persists has recorded nothing, and the run that quietly
+        # changed its own grain is the one you most want to find later.
+        "warnings": list(state.get("warnings") or []),
+        # The contract every figure in the brief was computed under. Without
+        # it, a reader who wants to know whether summing that column was
+        # legitimate has to re-derive the answer the run already had.
+        "semantics": (
+            state["semantics"].model_dump(mode="json") if state.get("semantics") else None
+        ),
         "model": logger.calls[0].model if logger.calls else None,
         "llm_calls": len(logger.calls),
         "input_tokens": sum(c.effective_input for c in logger.calls),

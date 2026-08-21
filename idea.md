@@ -34,7 +34,7 @@ Recorded here because the design decisions below only make sense against this re
 | Risk | Why it bites | Mitigation in this plan |
 |---|---|---|
 | **"Provides decisions" is unresolved** — "do X" vs. "here's the finding, its size, and what would change it" are different products with different accountability | Shipping the wrong one is a rewrite, not a tweak | Resolved as **decision-ready briefs**; a human decides, the system never acts on the business (§ Stated assumptions) |
-| **The loop is the fastest path to being muted** — scan enough metrics on a schedule and chance anomalies surface daily | Two weeks of noise and the channel is muted; the product is then dead regardless of quality | Watch registry with materiality thresholds, structural suppression fingerprint, and an explicit "nothing notable" state (§1, §6) |
+| **The loop is the fastest path to being muted** — scan enough metrics on a schedule and chance anomalies surface daily | Two weeks of noise and the channel is muted; the product is then dead regardless of quality | Watch registry with reporting thresholds, structural suppression fingerprint, and an explicit "nothing notable" state (§1, §6) |
 | **"Sandbox" is doing two unrelated jobs** | Conflating them means doing neither well — different mechanisms entirely | Split explicitly into **security** (no egress, read-only mounts, resource caps) and **reproducibility** (pinned snapshot, saved scripts, deterministic replay) (§3) |
 | **The real risk is the data, not the agent** — generated SQL/pandas against tables the model doesn't understand produces confidently wrong numbers | A wrong join granularity double-counts revenue and exits 0. No error, no warning, wrong brief | A semantics layer (grain, units, safe joins, never-sum columns) is treated as a **prerequisite, not a nice-to-have** (§2) |
 | **Execution success ≠ analysis correctness** | The single most likely way this ships a wrong number to an executive | Automatic invariants outside the model's control: control-total reconciliation, row-count sanity, date coverage, duplicate-key detection (§5) |
@@ -56,7 +56,7 @@ scheduler ──> watch registry (YAML) ──> for each watch:
                     │  2. agent loop  ── writes code ──> SANDBOX │
                     │                 <── observations ──        │
                     │  3. invariant checks (automatic)           │
-                    │  4. materiality gate + dedup               │
+                    │  4. threshold gate + dedup                 │
                     │  5. brief ──> delivery adapter             │
                     └────────────────────────────────────────────┘
                                           │
@@ -79,9 +79,9 @@ schedule: "0 8 * * MON"
 question: "Did revenue by region shift materially versus the prior 8 weeks?"
 datasets: [orders, regions]
 dimensions: [region]             # the axis findings are reported along
-materiality:
-  min_relative_change: 0.08      # ignore anything under 8%
-  min_absolute_value: 25000      # ignore small-base noise
+threshold:
+  min_percent_change: 0.08       # ignore anything under 8%
+  min_amount: 25000              # ignore small-base noise
 control_totals:                  # invariants the analysis must reconcile to
   - dataset: orders
     metric: total_revenue
@@ -90,7 +90,7 @@ suppression:
   repeat_window_days: 14         # don't re-report the same finding
 ```
 
-Without `materiality` and `suppression`, a scheduled scan surfaces chance anomalies daily and gets muted within two weeks. Treat these as required fields, not options.
+Without `threshold` and `suppression`, a scheduled scan surfaces chance anomalies daily and gets muted within two weeks. Treat these as required fields, not options.
 
 ### 2. Data layer — `src/data/`
 
@@ -125,7 +125,7 @@ Narrow, typed, deterministic-shaped. Every observation returns `{status, summary
 **Evidence is a schema requirement, not prose.** `evidence_ids` is `List[str]`, `min_length=1`, and every element must resolve to either a `script_id` from this run or a `manifest:` ID from this snapshot. Enforce in the tool's input schema (`strict: true`) *and* re-validate server-side in the handler — a schema the model satisfies with a plausible-looking fake ID is not a guard. This is the enforcement point for "the model never computes the numbers."
 
 **No `confidence` field.** A model-emitted float compared against a numeric threshold reads like statistics and isn't — and it's the field a reviewer would most want to trust. Two honest options, in order of preference:
-- **v1 (chosen):** drop `confidence` entirely and drop `min_confidence` from the materiality gate. Gate on magnitude, which is checkable.
+- **v1 (chosen):** drop `confidence` entirely and drop `min_confidence` from the threshold gate. Gate on magnitude, which is checkable.
 - **v2:** reintroduce it only as a *computed* value — the watch declares a test (prior-period variance band, or a p-value from a specified test), `run_analysis` computes it, and the finding cites the script. Then the gate is comparing a real number.
 
 Leaving both a self-reported score and a gate that reads it is the worst of the three options.
@@ -144,13 +144,13 @@ Runs automatically after each `run_analysis`, outside the model's control. **Exe
 
 A failed invariant is fed back to the agent as an error observation with the specific mismatch, so it can correct rather than silently ship a wrong number.
 
-### 6. Findings, materiality, delivery — `src/report/`
+### 6. Findings, thresholds, delivery — `src/report/`
 
 - `store.py` — SQLite. Findings keyed by `(watch_id, fingerprint)` with first-seen/last-seen. Powers suppression of repeats.
 
   **The fingerprint is `hash(watch_id + sorted(dimension_values) + direction)` — structural only.** This is a one-line decision that determines whether v1 survives contact with users, so it's pinned here rather than left to implementation. Magnitude is deliberately excluded: include it and every re-measurement of the same ongoing shift is a "new" finding, so suppression never fires and the loop becomes noise. Claim text is deliberately excluded too: model phrasing drifts between runs, which defeats matching just as thoroughly. "EMEA revenue is still up" is the same finding on Monday and Tuesday; only its size moved.
 
-- `gate.py` — applies the watch's materiality thresholds (magnitude only — see the `confidence` note above). Findings below threshold are stored but not delivered.
+- `gate.py` — applies the watch's reporting thresholds (magnitude only — see the `confidence` note above). Findings below threshold are stored but not delivered.
 - `brief.py` — renders the brief: headline, finding, magnitude, confidence, what would change the answer, recommended action, and a link to the run's scripts and snapshot manifest.
 - `delivery/` — `console.py` and `file.py` first. `slack.py` behind the same interface later (this is the "dissolve into the ecosystem" part — deliberately last, because it's the easy part and the least risky to defer).
 - **An explicit "nothing notable" state.** When no finding clears the gate, the brief says so in one line. Silence is indistinguishable from a broken pipeline; a quiet-but-alive signal is what keeps the loop trusted.
@@ -179,8 +179,8 @@ Steps 2 and 3 are the risky ones. If the sandbox doesn't isolate or the invarian
 
 **The end-to-end test that matters:** a synthetic `orders` dataset where the correct answer is known by hand.
 
-1. Generate `fixtures/orders.parquet` with a deliberate, hand-computable anomaly — EMEA revenue up exactly 23.4% week-over-week — and **2–5% random wobble on every other region.** The noise is the point: if the others are exactly flat, "EMEA only" passes trivially and the test proves nothing about the gate. With wobble, "EMEA only" is a real assertion that the 8% floor is wired up and actually consulted.
-2. Write `watches/test_revenue.yaml` with a materiality floor of 8% and a control total.
+1. Generate `fixtures/orders.parquet` with a deliberate, hand-computable anomaly — EMEA revenue up exactly 23.4% week-over-week — and **2–5% random wobble on every other region.** The noise is the point: if the others are exactly flat, "EMEA only" passes trivially and the test proves nothing about the gate. With wobble, "EMEA only" is a real assertion that the 8% threshold is wired up and actually consulted.
+2. Write `watches/test_revenue.yaml` with a reporting threshold of 8% and a control total.
 3. `python -m src.loop run --watch test_revenue --deliver console`
 4. **Assert:** the brief reports EMEA, the magnitude matches the planted 23.4% to two decimals, and no wobbling region is reported.
 5. **Assert:** `runs/<run_id>/scripts/` contains executable Python, and re-running it by hand reproduces the same figure.
@@ -192,7 +192,7 @@ Steps 2 and 3 are the risky ones. If the sandbox doesn't isolate or the invarian
 - Invariants: an analysis with a deliberately wrong join grain (double-counting revenue) is caught by control-total reconciliation and surfaced to the agent, not shipped.
 - Invariants, false positive: a *correct* analysis against a **misconfigured** control total. This tells you what a wrong invariant costs — does the agent correct course, give up cleanly, or loop retrying forever? A guard whose failure mode is an infinite retry is worse than no guard.
 - Fabrication guard: `emit_finding` with empty `evidence_ids` is rejected by the schema; `emit_finding` citing a well-formed but non-existent `script_id` or `manifest:` ID is rejected by the handler.
-- Materiality: a 3% change with an 8% floor produces the "nothing notable" brief, not a finding.
+- Threshold: a 3% change with an 8% threshold produces the "nothing notable" brief, not a finding.
 - Suppression: running the same watch twice in a day delivers once — **and** a second run where EMEA has moved to +31% still suppresses, proving magnitude is excluded from the fingerprint.
 - Budget: `max_iterations` and `task_budget` terminate a deliberately unbounded analysis.
 

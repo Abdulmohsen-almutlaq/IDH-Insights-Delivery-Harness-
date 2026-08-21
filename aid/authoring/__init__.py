@@ -42,12 +42,12 @@ from .models import (
 from .render import render_watch_yaml
 from .rules import registered_rules, unresolved_todos, validate, validate_rendered
 from .loop import (
-    FloorProposal,
     LoopOutcome,
+    ThresholdProposal,
     author_from_suggestion,
-    ground_floors,
+    ground_thresholds,
     provenance_for,
-    verify_floors,
+    verify_thresholds,
 )
 from .probe import MeasureProbe, Percentiles, probe_measure
 from .service import lint_all, lint_watch_file, revalidate_watch_text, watch_ids
@@ -60,17 +60,17 @@ __all__ = [
     "AuthoringOutcome",
     "Diagnostic",
     "DraftWatch",
-    "FloorProposal",
+    "ThresholdProposal",
     "Horizon",
     "LintReport",
     "LoopOutcome",
     "MeasureProbe",
     "Percentiles",
     "author_from_suggestion",
-    "ground_floors",
+    "ground_thresholds",
     "probe_measure",
     "provenance_for",
-    "verify_floors",
+    "verify_thresholds",
     "Promotion",
     "PromotionRefused",
     "Suggestion",

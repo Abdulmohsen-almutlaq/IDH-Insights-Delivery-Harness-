@@ -55,6 +55,8 @@ KNOWN_REQUIREMENTS = {
     "two_measures",      # at least two numeric columns, or there is nothing to relate
     "dimensions",        # the watch declares at least one reporting dimension
     "findings",          # at least one finding exists to work on
+    "repeated_entity",   # some column value recurs across rows — there is an
+                          # entity to compare repeat-vs-one-time behavior for
 }
 
 
@@ -176,9 +178,19 @@ def requirement_context(state: Any) -> dict[str, bool]:
                for tag in ("int", "float", "decimal"))
     ]
 
+    row_count = profile.get("row_count") or 0
+    # A value that recurs (n_unique < row_count) is an entity with more than one
+    # observation — the precondition for asking how it behaves ACROSS its rows,
+    # as opposed to how one row compares to another. n_unique > 1 excludes a
+    # constant column, which recurs by definition but has no behavior to split.
+    repeated_entity = bool(row_count) and any(
+        1 < (meta.get("n_unique") or 0) < row_count for meta in columns.values()
+    )
+
     return {
         "time_column": bool(semantics is not None and getattr(semantics, "time_column", None)),
         "two_measures": len(numeric) >= 2,
         "dimensions": bool(watch is not None and getattr(watch, "dimensions", None)),
         "findings": bool(state.get("findings")),
+        "repeated_entity": repeated_entity,
     }

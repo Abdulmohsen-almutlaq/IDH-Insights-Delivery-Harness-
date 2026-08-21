@@ -88,7 +88,7 @@ const WHY: Record<SetupStep["id"], string> = {
   model:
     "The model writes the analysis code and the brief. Your key is encrypted before it touches disk and is never shown again.",
   watch:
-    "Asked on a schedule, with a floor under it, so a small wobble never reaches anyone.",
+    "Asked on a schedule, with a threshold under it, so a small wobble never reaches anyone.",
 }
 
 /**

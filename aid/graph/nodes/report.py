@@ -1,4 +1,4 @@
-"""Step 11: materiality gate and brief rendering.
+"""Step 11: threshold gate and brief rendering.
 
 The gate is magnitude-only. There is no `confidence` field to threshold on,
 deliberately — a model-emitted float compared against a number reads like
@@ -16,7 +16,7 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 
 from aid.contracts import Finding
-from aid.graph.state import RunState
+from aid.graph.state import RunState, last_failed_gate, last_rejection
 from aid.ports import deps_from
 
 
@@ -93,15 +93,15 @@ def _orphaned_artifact_note(state: RunState, shown: int) -> str | None:
             f"are deliberately not shown here.")
 
 
-def _clears_gate(finding: Finding, state: RunState) -> bool:
-    """Both floors, resolved for this finding's own measure.
+def _clears_threshold(finding: Finding, state: RunState) -> bool:
+    """Both thresholds, resolved for this finding's own measure.
 
-    `floor_for` is what makes a watch reporting revenue *and* a headcount
-    coherent: the absolute floor is denominated in the measure's unit, so the
+    `threshold_for` is what makes a watch reporting revenue *and* a headcount
+    coherent: the absolute threshold is denominated in the measure's unit, so the
     two cannot share one number. An unnamed or unconfigured metric falls back
     to the watch-level pair — never to zero.
     """
-    relative, absolute = state["watch"].materiality.floor_for(finding.metric)
+    relative, absolute = state["watch"].threshold.threshold_for(finding.metric)
     return abs(finding.magnitude) >= relative and abs(finding.absolute_value) >= absolute
 
 
@@ -166,12 +166,12 @@ def brief(state: RunState, config: RunnableConfig) -> dict[str, Any]:
         return _blocked(state, deps, findings, unreconciled)
 
     # Two filters, in this order and never the other way round. The reviewer
-    # removes what it judged unsound; the materiality gate then removes what is
+    # removes what it judged unsound; the threshold gate then removes what is
     # too small. The gate runs second and is not consulted by the reviewer,
     # because a model that could argue a finding past a threshold would make
     # the threshold advisory.
     reviewed = _surviving_findings(state, findings)
-    delivered = [f for f in reviewed if _clears_gate(f, state)]
+    delivered = [f for f in reviewed if _clears_threshold(f, state)]
     withheld = [f for f in reviewed if f not in delivered]
 
     lines = [f"# {watch.id}", "", f"**Question.** {watch.question}", ""]
@@ -188,16 +188,16 @@ def brief(state: RunState, config: RunnableConfig) -> dict[str, Any]:
     elif not delivered:
         # Silence is indistinguishable from a broken pipeline. Say it explicitly.
         # Why nothing shipped is the whole content of a quiet brief. "None
-        # cleared the floor" and "the reviewer threw them all out" call for
+        # cleared the threshold" and "the reviewer threw them all out" call for
         # different responses from whoever reads this, so they are not
         # collapsed into one sentence.
         discarded = state.get("discarded_findings") or {}
-        floor = f"{watch.materiality.min_relative_change:.0%}"
+        threshold = f"{watch.threshold.min_percent_change:.0%}"
         if discarded:
             reason = (f"{len(discarded)} discarded on review, "
-                      f"{len(reviewed)} below the materiality floor of {floor}")
+                      f"{len(reviewed)} below the threshold of {threshold}")
         else:
-            reason = f"none cleared the materiality floor of {floor}"
+            reason = f"none cleared the threshold of {threshold}"
         lines.append(
             f"**Nothing notable.** {len(findings)} candidate finding(s) examined; {reason}."
         )
@@ -251,7 +251,7 @@ def brief(state: RunState, config: RunnableConfig) -> dict[str, Any]:
     return {
         "brief": text,
         "observations": [
-            f"brief: {len(delivered)} delivered, {len(withheld)} below materiality"
+            f"brief: {len(delivered)} delivered, {len(withheld)} below threshold"
         ],
     }
 
@@ -316,14 +316,31 @@ def abort(state: RunState, config: RunnableConfig) -> dict[str, Any]:
     to prevent, so there is no 'best effort' path out of this node.
     """
     deps = deps_from(config)
-    reason = "; ".join((state.get("errors") or [])[-3:]) or "unknown"
+    # The gate that actually stopped the run, and the full problem list from
+    # that gate's last attempt — NOT a tail slice of `errors`. That list is
+    # append-only for the whole run, so a run that died at `assert_semantics`
+    # could record, as its official cause of death, a `validate_sql` problem
+    # from a retry that was subsequently fixed. Unlike an observation this
+    # string is persisted: it is `aborted_reason` in run.json and the one line
+    # of brief.md a reader will actually act on.
+    gate = last_failed_gate(state)
+    reason = "; ".join(last_rejection(state)) or (state.get("errors") or ["unknown"])[-1]
+    # Why the run has nothing to deliver depends on how far it got. A
+    # `validate_sql` abort never reached an extract, so telling its reader the
+    # run could not establish what one row represents sends them looking for a
+    # problem in data that was never pulled.
+    because = {
+        "validate_sql": "the extract query never passed the read-only SQL gate, so no "
+                        "data was pulled at all",
+        "assert_semantics": "the run could not establish what one row of its own extract "
+                            "represents, so any number it produced would be unverifiable",
+    }.get(gate or "", "a deterministic gate refused to let the run continue")
     text = (
         f"# {state['watch'].id} — run aborted\n\n"
-        f"Run `{state['run_id']}` stopped before producing a brief.\n\n"
+        f"Run `{state['run_id']}` stopped at `{gate or 'a gate'}` before producing "
+        f"a brief.\n\n"
         f"**Reason.** {reason}\n\n"
-        f"No finding was delivered. This is the intended behaviour: the run could not "
-        f"establish what one row of its own extract represents, so any number it produced "
-        f"would be unverifiable.\n"
+        f"No finding was delivered. This is the intended behaviour: {because}.\n"
     )
     (deps.run_dir / "brief.md").write_text(text, encoding="utf-8")
     return {"brief": text, "aborted_reason": reason}

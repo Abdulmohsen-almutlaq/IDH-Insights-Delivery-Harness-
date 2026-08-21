@@ -1,0 +1,49 @@
+# GENERATED DRAFT — not runnable until promoted.
+#
+# `_`-prefixed files are skipped by the runner and the CLI, so this file is
+# structurally inert until `aid watch promote` renames it. Review is a rename,
+# not a convention anyone can forget.
+#
+# Asked: Is revenue by seller state trending, week over week?
+#
+# Revenue is aggregated from olist_order_items.price at a weekly grain using
+# order purchase timestamp from olist_orders, broken out by seller_state
+# from olist_sellers. The joins are many-to-one from line items to orders
+# and sellers, so summing revenue does not double-count.
+# Any review marker below blocks promotion until a human resolves it.
+
+id: seller_state_revenue_weekly
+schedule: 0 8 * * MON
+question: >-
+  Is revenue by seller state trending, week over week?
+
+datasets: [olist_order_items, olist_sellers, olist_orders]
+dimensions: [seller_state]
+
+# The extract's output contract. The model writes the SQL; the watch owns the
+# column names, because control totals, dimensions and the time axis all refer
+# to them by name. validate_sql rejects a SELECT that does not alias to these.
+required_columns: [seller_state, week_start, revenue]
+
+threshold:
+  min_percent_change: 0.05
+  # Checked against the data: seller-state totals range from SP's ~8.75M BRL
+  # down to smaller states around 300-400K BRL over the whole dataset, so a
+  # 1000 BRL weekly floor is proportionate to the smaller states while the 5%
+  # relative threshold dominates for SP.
+  min_amount: 1000.0
+
+control_totals:
+  # Computed by the harness from the extract and never shown to the agent.
+  # The agent reports its own figure; a mismatch means its aggregation is wrong.
+  - metric: revenue
+    column: revenue                # column in the EXTRACT
+    agg: sum
+    tolerance: 0.001
+    dataset: olist_order_items
+    source_column: price           # what the additivity gate follows
+
+suppression:
+  repeat_window_days: 14           # same finding stays quiet this long
+
+max_extract_rows: 5000000

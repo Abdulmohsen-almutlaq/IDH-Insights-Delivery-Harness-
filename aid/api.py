@@ -7,7 +7,7 @@ is off unless someone sets it, plus an `X-AID-Authoring` header that a form post
 or an `<img>` cannot send and a cross-origin fetch cannot preflight.
 
 With it on, four things are writable: draft review decisions, draft promotion,
-a promoted watch's materiality floors, and **starting a run**. What bounds each:
+a promoted watch's thresholds, and **starting a run**. What bounds each:
 
 * **drafts are inert.** `_`-prefixed files are invisible to
   `runner.watch_files()` by construction, so authoring and editing alone can
@@ -17,7 +17,7 @@ a promoted watch's materiality floors, and **starting a run**. What bounds each:
   reaches the filesystem, so there is nothing to traverse out of;
 * **promotion runs the same gate as the CLI** — the rule chain for watches, a
   live re-proof of the grain for semantics — against the file's current text;
-* **floor edits rewrite only the `materiality:` block**, and the result goes
+* **threshold edits rewrite only the `threshold:` block**, and the result goes
   back through `Watch` and the whole rule chain before it is saved. A question,
   a dataset or a control total cannot be changed through this API at all;
 * **runs are preflighted, capped and read-only.** A run is refused before it
@@ -273,16 +273,16 @@ def list_watches() -> list[dict[str, Any]]:
 
 
 def _measure_units(data: dict[str, Any]) -> list[dict[str, Any]]:
-    """Each measure's floor with the unit it is denominated in.
+    """Each measure's threshold with the unit it is denominated in.
 
-    The absolute floor is a bare number in the file, and a bare number is what
-    the UI was rendering — "Absolute floor: 1" beside a watch measured in days
+    The absolute threshold is a bare number in the file, and a bare number is what
+    the UI was rendering — "Absolute threshold: 1" beside a watch measured in days
     is not readable. The unit lives two hops away, in the SOURCE table's
     semantics, so only the server can resolve it: the browser cannot read
     `aid/data/semantics/*.yaml`.
     """
     from aid.contracts import Watch
-    from aid.materiality import resolve_unit
+    from aid.threshold import resolve_unit
 
     try:
         watch = Watch(**data)
@@ -291,16 +291,16 @@ def _measure_units(data: dict[str, Any]) -> list[dict[str, Any]]:
 
     out = []
     for total in watch.control_totals:
-        relative, absolute = watch.materiality.floor_for(total.metric)
+        relative, absolute = watch.threshold.threshold_for(total.metric)
         out.append({
             "metric": total.metric,
             "column": total.column,
             "unit": resolve_unit(watch, total.metric),
-            "min_relative_change": relative,
-            "min_absolute_value": absolute,
-            # Whether this measure has a floor of its own, or is riding on the
+            "min_percent_change": relative,
+            "min_amount": absolute,
+            # Whether this measure has a threshold of its own, or is riding on the
             # watch-level default that may be denominated in another unit.
-            "overridden": total.metric in (watch.materiality.per_measure or {}),
+            "overridden": total.metric in (watch.threshold.per_measure or {}),
         })
     return out
 
@@ -391,8 +391,8 @@ def _grain_for(table: str, catalog: Any) -> tuple[list[str], str | None]:
     return [], None
 
 
-def _floor_overview() -> list[dict[str, Any]]:
-    """Which promoted watches have a materiality floor the data disagrees with.
+def _threshold_overview() -> list[dict[str, Any]]:
+    """Which promoted watches have a threshold the data disagrees with.
 
     Belongs on the admin dashboard rather than only on the watches page: this
     view answers "what needs a human", and a watch gating state revenue at a
@@ -403,13 +403,13 @@ def _floor_overview() -> list[dict[str, Any]]:
     on demand. A watch with no run yields nothing rather than a guess.
     """
     from aid.contracts import Watch
-    from aid.materiality import recommend_floors
+    from aid.threshold import recommend_thresholds
 
     out: list[dict[str, Any]] = []
     for path in sorted(p for p in WATCH_DIR.glob("*.yaml") if not p.name.startswith("_")):
         try:
             watch = Watch(**(yaml.safe_load(path.read_text(encoding="utf-8")) or {}))
-            recommendations = recommend_floors(watch)
+            recommendations = recommend_thresholds(watch)
         except Exception:
             # A watch that will not load is already reported by the lint pass;
             # it must not also take the dashboard down.
@@ -603,15 +603,15 @@ def admin_overview() -> dict[str, Any]:
     lint = [_diagnostics(report) for report in lint_all()]
     catalog = _catalog_overview()
     drafts = _draft_overview()
-    floors = _floor_overview()
+    thresholds = _threshold_overview()
 
     return {
         "catalog": catalog,
         "watches": lint,
         "drafts": drafts,
-        "floors": floors,
+        "thresholds": thresholds,
         "counts": {
-            "floors_off": sum(f["actionable"] for f in floors),
+            "thresholds_off": sum(f["actionable"] for f in thresholds),
             "watches": len(lint),
             "watches_failing": sum(1 for w in lint if not w["ok"]),
             "watches_warning": sum(1 for w in lint if w["ok"] and w["warnings"]),
@@ -793,7 +793,7 @@ def _author_from_suggestion_job(suggestion_id: str, watch_id: str | None):
             connector = make_connector()
             conn = connector.conn          # a property, not a method
         except Exception as exc:                     # noqa: BLE001
-            # Not fatal. Authoring continues; the floors stay a review item and
+            # Not fatal. Authoring continues; the thresholds stay a review item and
             # the response says so, which is better than refusing the click.
             job.stage = f"drafting (no database: {exc.__class__.__name__})"
 
@@ -820,7 +820,7 @@ def _author_from_suggestion_job(suggestion_id: str, watch_id: str | None):
         job.stage = "rendering"
         text = render_watch_yaml(
             outcome.draft, source_question=chosen.question,
-            provenance=provenance_for(outcome), grounded_floors=outcome.grounded)
+            provenance=provenance_for(outcome), grounded_thresholds=outcome.grounded)
 
         round_trip = validate_rendered(text, ctx)
         if not round_trip.ok:
@@ -841,11 +841,11 @@ def _author_from_suggestion_job(suggestion_id: str, watch_id: str | None):
             "suggestion_id": suggestion_id,
             "grounded": outcome.grounded,
             "draft_attempts": outcome.draft_attempts,
-            "floor_attempts": outcome.floor_attempts,
+            "threshold_attempts": outcome.threshold_attempts,
             "probe": outcome.probe.to_dict() if outcome.probe else None,
-            # Says why the floors are still a review item when they are. An
+            # Says why the thresholds are still a review item when they are. An
             # ungrounded draft is a complete, lint-clean draft — not a failure.
-            "floor_problems": outcome.floor_problems,
+            "threshold_problems": outcome.threshold_problems,
             "warnings": [{"rule": d.rule, "message": d.message}
                          for d in outcome.report.warnings],
         }
@@ -1361,12 +1361,12 @@ def promote_draft(kind: str, name: str) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------
-# Materiality floors on PROMOTED watches
+# Thresholds on PROMOTED watches
 #
 # This is the one place the API touches a runnable file. Everything else that
 # writes touches only `_draft_*`, which is inert by construction, and that
 # boundary was deliberate. It is crossed here on purpose and kept as narrow as
-# it can be: only the `materiality:` block is rewritten, the result is parsed
+# it can be: only the `threshold:` block is rewritten, the result is parsed
 # back through the real `Watch` model and the full rule chain before anything
 # is saved, and a file that would stop loading is refused. There is still no
 # way through this API to change a question, a dataset, a control total, or to
@@ -1393,63 +1393,63 @@ def _load_watch(path: Path) -> Any:
         raise HTTPException(status_code=422, detail=f"{path.name} does not load: {exc}") from exc
 
 
-@app.get("/api/admin/watches/{watch_id}/floors")
-def recommend_watch_floors(watch_id: str) -> dict[str, Any]:
-    """A measured floor recommendation per measure, for approval.
+@app.get("/api/admin/watches/{watch_id}/thresholds")
+def recommend_watch_thresholds(watch_id: str) -> dict[str, Any]:
+    """A measured threshold recommendation per measure, for approval.
 
     Measured, not guessed — read off a previous run's extract, which is the
     data at exactly the grain findings are made at. A watch that has never run
     gets `basis: "unmeasurable"` rather than a plausible number, because a
-    guessed floor is what produced the problem this endpoint exists to fix.
+    guessed threshold is what produced the problem this endpoint exists to fix.
     """
-    from aid.materiality import recommend_floors
+    from aid.threshold import recommend_thresholds
 
     path = _watch_path(watch_id)
     watch = _load_watch(path)
-    recommendations = recommend_floors(watch)
+    recommendations = recommend_thresholds(watch)
     return {
         "watch_id": watch_id,
-        "min_relative_change": watch.materiality.min_relative_change,
-        "min_absolute_value": watch.materiality.min_absolute_value,
+        "min_percent_change": watch.threshold.min_percent_change,
+        "min_amount": watch.threshold.min_amount,
         "recommendations": [r.public() for r in recommendations],
         "actionable": sum(1 for r in recommendations if r.changed),
     }
 
 
-class FloorDecision(BaseModel):
+class ThresholdDecision(BaseModel):
     """`metric` empty means the watch-level default rather than an override."""
 
     metric: str = Field(default="", max_length=120)
-    min_absolute_value: float = Field(gt=0)
+    min_amount: float = Field(gt=0)
 
 
-class FloorDecisions(BaseModel):
-    floors: list[FloorDecision] = Field(max_length=50)
-    min_relative_change: float | None = Field(default=None, gt=0, lt=1)
+class ThresholdDecisions(BaseModel):
+    thresholds: list[ThresholdDecision] = Field(max_length=50)
+    min_percent_change: float | None = Field(default=None, gt=0, lt=1)
 
 
-@app.put("/api/admin/watches/{watch_id}/floors",
+@app.put("/api/admin/watches/{watch_id}/thresholds",
          dependencies=[Depends(require_authoring)])
-def set_watch_floors(watch_id: str, body: FloorDecisions) -> dict[str, Any]:
-    """Write approved floors into a promoted watch, or refuse.
+def set_watch_thresholds(watch_id: str, body: ThresholdDecisions) -> dict[str, Any]:
+    """Write approved thresholds into a promoted watch, or refuse.
 
-    The rewrite is surgical — only the `materiality:` block — so the section
+    The rewrite is surgical — only the `threshold:` block — so the section
     comments and the control totals' provenance notes survive untouched. The
     result then goes through `Watch` and the whole rule chain before it is
     written, so this cannot leave a runnable watch that no longer loads.
     """
     from aid.authoring import revalidate_watch_text
-    from aid.materiality import apply_floors, recommend_floors
+    from aid.threshold import apply_thresholds, recommend_thresholds
 
     path = _watch_path(watch_id)
     _load_watch(path)                      # refuse to edit a file already broken
 
     original = path.read_text(encoding="utf-8")
     try:
-        updated = apply_floors(
+        updated = apply_thresholds(
             original,
-            {d.metric: d.min_absolute_value for d in body.floors},
-            watch_level=body.min_relative_change,
+            {d.metric: d.min_amount for d in body.thresholds},
+            watch_level=body.min_percent_change,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1457,20 +1457,20 @@ def set_watch_floors(watch_id: str, body: FloorDecisions) -> dict[str, Any]:
     report = revalidate_watch_text(updated)
     if not report.ok:
         raise HTTPException(status_code=409, detail={
-            "message": "those floors would leave the watch invalid; nothing was written",
+            "message": "those thresholds would leave the watch invalid; nothing was written",
             "errors": [{"rule": d.rule, "message": d.message} for d in report.errors],
         })
 
     path.write_text(updated, encoding="utf-8")
     watch = _load_watch(path)
-    recommendations = recommend_floors(watch)
+    recommendations = recommend_thresholds(watch)
     # Same shape as the GET, so the UI can swap its state for the response
     # rather than refetching and briefly rendering a sheet that disagrees with
     # what it just wrote.
     return {
         "watch_id": watch_id,
-        "min_relative_change": watch.materiality.min_relative_change,
-        "min_absolute_value": watch.materiality.min_absolute_value,
+        "min_percent_change": watch.threshold.min_percent_change,
+        "min_amount": watch.threshold.min_amount,
         "recommendations": [r.public() for r in recommendations],
         "actionable": sum(1 for r in recommendations if r.changed),
         "warnings": [{"rule": d.rule, "message": d.message} for d in report.warnings],

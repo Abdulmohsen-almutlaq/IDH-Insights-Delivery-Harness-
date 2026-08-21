@@ -7,7 +7,7 @@ database, a container runtime, or an API key.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -107,6 +107,24 @@ class Deps:
     sandbox: Sandbox
     llm: LlmClient
     run_dir: Path
+    # One Deps per run, so this cache's lifetime is exactly a run's: the
+    # source schema cannot change between plan_extract's first attempt and its
+    # last retry (nothing before `materialize` can write), so re-describing
+    # the same table on every retry is pure repeated work for an identical
+    # answer. Not a field a node should touch directly — use describe_table().
+    _catalog_cache: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
+
+    def describe_table(self, name: str) -> dict[str, Any]:
+        """`db.describe_table`, memoized for the life of this run.
+
+        `plan_extract` calls this once per declared dataset on every retry;
+        without caching, a run that gets rejected twice re-queries and
+        re-serializes the same schema+semantics three times for no new
+        information.
+        """
+        if name not in self._catalog_cache:
+            self._catalog_cache[name] = self.db.describe_table(name)
+        return self._catalog_cache[name]
 
     def extract_path(self) -> Path:
         """Where this run's extract is. Raises if it expired under retention.

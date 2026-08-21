@@ -1,9 +1,9 @@
 """Measure the data before choosing a threshold for it.
 
-A materiality floor decides whether a finding reaches a human. Today every
-generated floor carries a `TODO(review)` because it was guessed — `render.py`
+A threshold decides whether a finding reaches a human. Today every
+generated threshold carries a `TODO(review)` because it was guessed — `render.py`
 stamps one unconditionally, and it is the single most common unresolved item in
-the review queue. A guessed floor is not a small problem: too low and the watch
+the review queue. A guessed threshold is not a small problem: too low and the watch
 fires on noise until it is muted, too high and it never fires at all, and
 neither failure announces itself.
 
@@ -12,10 +12,10 @@ Nothing about that guess needed to be a guess. The database can be asked.
 This module runs two aggregates against the real table and reports:
 
   * **absolute scale** — what one group's measure total actually is per period,
-    as percentiles. An absolute floor is meaningless without it: is 25,000 a
+    as percentiles. An absolute threshold is meaningless without it: is 25,000 a
     large number here, or a rounding error?
   * **period-over-period volatility** — the distribution of |relative change|
-    between consecutive periods. This is the one that matters. A relative floor
+    between consecutive periods. This is the one that matters. A relative threshold
     set below typical churn fires forever; set at the 75th percentile of
     observed movement, three quarters of ordinary weeks stay quiet by
     construction.
@@ -34,12 +34,12 @@ from typing import Any, Iterable
 # Aggregating to a period is what makes "a change" definable at all. Weekly is
 # the finest period a scheduled brief can report honestly — daily totals on most
 # business measures are dominated by weekday seasonality, which would be
-# measured as volatility and inflate every floor derived from it.
+# measured as volatility and inflate every threshold derived from it.
 PERIOD_SQL = {"week": "week", "month": "month"}
 DEFAULT_PERIOD = "week"
 
 # Below this many observations the percentiles describe the sample, not the
-# business, and a floor derived from them is a guess wearing a number's clothes.
+# business, and a threshold derived from them is a guess wearing a number's clothes.
 MIN_OBSERVATIONS = 8
 
 # Groups whose total is zero or negative cannot carry a relative change: the
@@ -47,7 +47,7 @@ MIN_OBSERVATIONS = 8
 RELATIVE_CHANGE_FLOOR_DENOMINATOR = 0.0
 
 # How much room there must be between the median move and the largest before a
-# floor can sit between them. Compared as a fraction of the median rather than
+# threshold can sit between them. Compared as a fraction of the median rather than
 # absolutely, because the moves are themselves fractions and their scale varies
 # by orders of magnitude between measures. It is deliberately a real tolerance
 # and not an exact `==`: twelve compounding 10% steps differ in the last bits of
@@ -103,10 +103,10 @@ class MeasureProbe:
 
     @property
     def degenerate(self) -> bool:
-        """Every observed move is the same size, so no floor can discriminate.
+        """Every observed move is the same size, so no threshold can discriminate.
 
-        When the median move equals the largest, a floor at or below it fires
-        every period and a floor above it can never fire — there is no value in
+        When the median move equals the largest, a threshold at or below it fires
+        every period and a threshold above it can never fire — there is no value in
         between. A gate asked to accept one would reject everything, and the
         loop feeding it corrections would burn every retry it has. That failure
         mode is worse than no gate, so it is detected here and reported as a
@@ -120,7 +120,7 @@ class MeasureProbe:
 
     @property
     def usable(self) -> bool:
-        """Whether a floor may be grounded in this. Explicitly not 'did it run'.
+        """Whether a threshold may be grounded in this. Explicitly not 'did it run'.
 
         A query that succeeds over six rows returns percentiles that are real
         numbers and worthless evidence, and nothing in the result distinguishes
@@ -268,7 +268,7 @@ def probe_measure(conn: Any, table: str, measure: str, time_column: str, *,
     elif probe.degenerate:
         probe.notes.append(
             f"every period-over-period move is the same size "
-            f"({probe.relative_change.p50:.4f}); no floor sits between firing "
+            f"({probe.relative_change.p50:.4f}); no threshold sits between firing "
             f"always and never firing, so one cannot be grounded here.")
     if probe.observations < MIN_OBSERVATIONS:
         probe.notes.append(

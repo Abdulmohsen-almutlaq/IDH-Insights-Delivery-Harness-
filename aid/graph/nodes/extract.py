@@ -18,7 +18,7 @@ from langchain_core.runnables import RunnableConfig
 
 from aid.contracts import ColumnStat, ExtractManifest, ExtractPlan
 from aid.data import joins_for, load_overview
-from aid.graph.state import RunState
+from aid.graph.state import RunState, last_rejection
 from aid.ports import deps_from, set_log_node
 from aid.prompts import get_prompt
 from aid.sqlguard import (
@@ -41,7 +41,7 @@ def plan_extract(state: RunState, config: RunnableConfig) -> dict[str, Any]:
     watch = state["watch"]
     prompt = get_prompt("plan_extract")
 
-    catalog = {name: deps.db.describe_table(name) for name in watch.datasets}
+    catalog = {name: deps.describe_table(name) for name in watch.datasets}
     user = prompt.render_user(
         question=watch.question,
         dimensions=", ".join(watch.dimensions) or "(overall)",
@@ -53,7 +53,11 @@ def plan_extract(state: RunState, config: RunnableConfig) -> dict[str, Any]:
         overview=yaml.safe_dump(load_overview(), sort_keys=False, allow_unicode=True),
         joins=yaml.safe_dump(joins_for(watch.datasets), sort_keys=False, allow_unicode=True),
         catalog=json.dumps(catalog, indent=2, default=str),
-        errors=(state.get("errors") or [])[-3:],
+        # The full problem list from the most recent rejection, not a tail
+        # slice of the run's whole error log. See `last_rejection` — the same
+        # reasoning applies verbatim at `derive_semantics`, which is why it
+        # lives in state.py rather than here.
+        errors=last_rejection(state, "validate_sql"),
     )
 
     plan: ExtractPlan = deps.llm.structured(
@@ -119,7 +123,7 @@ def validate_sql(state: RunState, config: RunnableConfig, dialect: str | None = 
 
 def _reject(problems: list[str]) -> dict[str, Any]:
     return {
-        "last_gate": {"name": "validate_sql", "passed": False},
+        "last_gate": {"name": "validate_sql", "passed": False, "problems": problems},
         "errors": problems,
         "retries": {"validate_sql": 1},
         "observations": [f"validate_sql: REJECTED — {'; '.join(problems)}"],
